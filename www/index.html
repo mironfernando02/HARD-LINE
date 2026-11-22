@@ -235,7 +235,7 @@
     <div id="leaveModal" class="hidden fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-50 no-print">
         <div class="navy-card w-full max-w-lg rounded-xl shadow-2xl overflow-hidden">
             <div class="bg-slate-900 px-6 py-4 border-b border-slate-700 flex justify-between items-center">
-                <h3 class="text-lg font-bold text-white"><i class="fa-solid fa-suitcase-rolling text-rose-400 mr-2"></i>Add Leave & Calculate Dates</h3>
+                <h3 class="text-lg font-bold text-white"><i class="fa-solid fa-suitcase-rolling text-rose-400 mr-2"></i>Add / Schedule Leave</h3>
                 <button onclick="closeAddLeaveModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-xl"></i></button>
             </div>
             <form id="leaveForm" class="p-6 space-y-4">
@@ -257,7 +257,7 @@
                 <!-- Auto Calculated Preview -->
                 <div class="bg-slate-900 border border-slate-700 rounded-lg p-4 space-y-2 text-sm">
                     <div class="flex justify-between">
-                        <span class="text-slate-400">Travel to Home (Start - 1):</span>
+                        <span class="text-slate-400">Travel to Home (Auto On Leave From):</span>
                         <span id="previewTravelHome" class="font-bold text-sky-400">-</span>
                     </div>
                     <div class="flex justify-between">
@@ -268,6 +268,9 @@
                         <span class="text-slate-400">Travel to Ship (Auto On Board After):</span>
                         <span id="previewTravelShip" class="font-bold text-amber-400">-</span>
                     </div>
+                    <p class="text-[11px] text-slate-400 pt-2 border-t border-slate-800">
+                        <i class="fa-solid fa-circle-info text-sky-400 mr-1"></i>Future dates stay On Board until Travel to Home date, then switch to On Leave automatically.
+                    </p>
                 </div>
 
                 <div class="flex justify-end gap-3 pt-3 border-t border-slate-700">
@@ -287,6 +290,7 @@
             </div>
             <form id="personForm" class="p-6 space-y-4">
                 <input type="hidden" id="docId">
+                <input type="hidden" id="preLeaveStatusInput">
                 <div class="grid grid-cols-2 gap-4">
                     <div>
                         <label class="block text-xs text-slate-400 mb-1">Official Number *</label>
@@ -331,7 +335,7 @@
                     <label class="block text-xs text-slate-400 mb-1">Current Status *</label>
                     <select id="status" onchange="toggleFormFields()" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white text-sm">
                         <option value="On Board">On Board</option>
-                        <option value="On Leave">On Leave</option>
+                        <option value="On Leave">On Leave (or Scheduled Leave)</option>
                         <option value="Temp Attached">Temp Attached (Other Base)</option>
                     </select>
                 </div>
@@ -355,6 +359,7 @@
                         <label class="block text-xs text-amber-400 mb-1">Travel to Ship Date (Auto-calculated)</label>
                         <input type="date" id="travelingDate" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white text-sm">
                     </div>
+                    <p class="text-[11px] text-slate-400">To cancel a scheduled leave, change Status back to On Board and save.</p>
                 </div>
 
                 <div id="attachFields" class="hidden space-y-3 bg-slate-900/60 p-3 rounded border border-slate-700">
@@ -510,26 +515,46 @@
             return '';
         }
 
-        // Auto On Board after Travel to Ship date (e.g., Nov 24 onwards if Travel to Ship is Nov 23), counting from Leave End (Nov 22)
+        function getTravelHomeDate(p) {
+            if (p.travelHomeDate) return p.travelHomeDate;
+            if (p.leaveStartDate) return addDaysToDateStr(p.leaveStartDate, -1);
+            return '';
+        }
+
+        // Handles:
+        // 1) Scheduled future leave (refDate < travelHomeDate): stays On Board (or Temp Attached)
+        // 2) Active leave (travelHomeDate <= refDate <= travelShip): On Leave
+        // 3) Auto returned (refDate > travelShip): On Board counting from leaveEnd
         function getEffectiveState(p, refDate) {
             let effStatus = p.status;
             let effLastReturned = p.lastReturnedDate || '';
+            let isScheduledLeave = false;
+            let isAutoReturned = false;
+
+            const travelHome = getTravelHomeDate(p);
             const leaveEnd = getLeaveEndDate(p);
             const travelShip = p.travelingDate || '';
 
-            if (p.status === 'On Leave' && travelShip && refDate > travelShip) {
-                effStatus = 'On Board';
-                effLastReturned = leaveEnd || p.lastReturnedDate || '';
+            if (p.status === 'On Leave') {
+                if (travelHome && refDate < travelHome) {
+                    effStatus = (p.preLeaveStatus === 'Temp Attached') ? 'Temp Attached' : 'On Board';
+                    isScheduledLeave = true;
+                } else if (travelShip && refDate > travelShip) {
+                    effStatus = 'On Board';
+                    effLastReturned = leaveEnd || p.lastReturnedDate || '';
+                    isAutoReturned = true;
+                }
             }
-            return { effStatus, effLastReturned, leaveEnd, travelShip };
+            return { effStatus, effLastReturned, travelHome, leaveEnd, travelShip, isScheduledLeave, isAutoReturned };
         }
 
         window.openAddLeaveModal = function() {
             const refDate = refDateInput.value;
             const select = document.getElementById('leavePersonSelect');
             select.innerHTML = personnelData.map(p => {
-                const { effStatus } = getEffectiveState(p, refDate);
-                return `<option value="${p.id}">${escapeHtml((p.rank || '').toUpperCase())} | ${escapeHtml((p.officialNo || '').toUpperCase())} - ${escapeHtml((p.fullName || '').toUpperCase())} (${effStatus})</option>`;
+                const { effStatus, isScheduledLeave } = getEffectiveState(p, refDate);
+                const statusLabel = isScheduledLeave ? `${effStatus} • SCHEDULED` : effStatus;
+                return `<option value="${p.id}">${escapeHtml((p.rank || '').toUpperCase())} | ${escapeHtml((p.officialNo || '').toUpperCase())} - ${escapeHtml((p.fullName || '').toUpperCase())} (${statusLabel})</option>`;
             }).join('');
             document.getElementById('leaveForm').reset();
             document.getElementById('previewTravelHome').innerText = '-';
@@ -565,13 +590,25 @@
             const startStr = document.getElementById('calcLeaveStart').value;
             const days = parseInt(document.getElementById('calcLeaveDays').value, 10);
 
-            await updateDoc(doc(db, "hardline_personnel", personId), {
+            const person = personnelData.find(item => item.id === personId);
+            const updatePayload = {
                 status: "On Leave",
                 travelHomeDate: addDaysToDateStr(startStr, -1),
                 leaveStartDate: startStr,
                 leaveDays: days,
                 travelingDate: addDaysToDateStr(startStr, days)
-            });
+            };
+
+            // Preserve previous state & auto-returned date before scheduling new future leave
+            if (person) {
+                const todayState = getEffectiveState(person, getLocalTodayStr());
+                updatePayload.preLeaveStatus = (todayState.effStatus === 'Temp Attached') ? 'Temp Attached' : 'On Board';
+                if (todayState.isAutoReturned && todayState.effLastReturned) {
+                    updatePayload.lastReturnedDate = todayState.effLastReturned;
+                }
+            }
+
+            await updateDoc(doc(db, "hardline_personnel", personId), updatePayload);
             closeAddLeaveModal();
         });
 
@@ -597,18 +634,18 @@
                 const fullName = (p.fullName || '').toUpperCase();
                 const attachedBase = (p.attachedBase || '').toUpperCase();
 
-                const { effStatus, effLastReturned, leaveEnd, travelShip } = getEffectiveState(p, refDate);
+                const { effStatus, effLastReturned, travelHome, leaveEnd, travelShip, isScheduledLeave } = getEffectiveState(p, refDate);
 
                 if (effStatus === 'On Board') onBoardCount++;
                 if (effStatus === 'On Leave') onLeaveCount++;
                 if (effStatus === 'Temp Attached') tempAttachCount++;
 
-                // Traveling to Ship Today ONLY on travelShip date (e.g. Nov 23)
+                // Traveling to Ship Today ONLY on travelShip date
                 if (effStatus === 'On Leave' && travelShip === refDate) {
                     travelingTodayList.push({ ...p, officialNo: offNo, rank, fullName, leaveEnd });
                 }
 
-                // Days Since Last Leave (On Board & Temp Attached)
+                // Days Since Last Leave (On Board & Temp Attached — includes personnel waiting for scheduled leave)
                 let daysSinceLeave = null;
                 let dayCategory = null;
                 if (effStatus === 'On Board' || effStatus === 'Temp Attached') {
@@ -645,7 +682,11 @@
                 if (effStatus === 'On Leave') {
                     leaveOrAttachInfoHtml = `<span class="text-slate-300">${escapeHtml(p.leaveStartDate) || '-'} (${escapeHtml(p.leaveDays) || '?'}D)</span>`;
                 } else if (effStatus === 'Temp Attached') {
-                    leaveOrAttachInfoHtml = `<span class="text-purple-300 font-medium">${escapeHtml(attachedBase) || 'ATTACHED'}</span> <span class="text-slate-400">(${escapeHtml(p.attachDate) || '-'})</span>`;
+                    const attachStr = `<span class="text-purple-300 font-medium">${escapeHtml(attachedBase) || 'ATTACHED'}</span> <span class="text-slate-400">(${escapeHtml(p.attachDate) || '-'})</span>`;
+                    const schedStr = isScheduledLeave ? ` <span class="text-sky-400 text-[11px] ml-1"><i class="fa-solid fa-calendar-days mr-1"></i>Next: ${escapeHtml(p.leaveStartDate)} (${escapeHtml(p.leaveDays)}D)</span>` : '';
+                    leaveOrAttachInfoHtml = attachStr + schedStr;
+                } else if (isScheduledLeave) {
+                    leaveOrAttachInfoHtml = `<span class="text-sky-400 font-medium"><i class="fa-solid fa-calendar-days mr-1"></i>Scheduled: ${escapeHtml(p.leaveStartDate)} (${escapeHtml(p.leaveDays)}D) • Out: ${escapeHtml(travelHome)}</span>`;
                 }
 
                 tbody.innerHTML += `
@@ -684,19 +725,16 @@
             document.getElementById('cat-31-40').innerText = cats['31-40'];
             document.getElementById('cat-40+').innerText = cats['40+'];
 
-            // Missing Return Date Indicator
             const missingBtn = document.getElementById('missingDateBtn');
             document.getElementById('cat-missing').innerText = cats['MISSING'];
             missingBtn.classList.toggle('hidden', cats['MISSING'] === 0);
 
-            // Highlight active category card
             document.querySelectorAll('.cat-card').forEach(el => el.classList.remove('ring-2', 'ring-white'));
             if (currentDayCategoryFilter !== 'ALL' && currentDayCategoryFilter !== 'MISSING') {
                 const activeCard = document.getElementById(`card-${currentDayCategoryFilter}`);
                 if (activeCard) activeCard.classList.add('ring-2', 'ring-white');
             }
 
-            // Banner: Traveling to Ship Today
             const alertSection = document.getElementById('travelAlertSection');
             const travelContainer = document.getElementById('travelingList');
             if (travelingTodayList.length > 0) {
@@ -719,21 +757,22 @@
 
         window.exportToCSV = function() {
             const refDate = refDateInput.value;
-            const headers = ["OFFICIAL NO", "RANK / RATE", "NAME", "STATUS", "REPORTED / LEAVE END", "LEAVE START", "LEAVE DAYS", "TRAVEL TO SHIP", "ATTACHED BASE", "ATTACH DATE", "DAYS SINCE LEAVE"];
+            const headers = ["OFFICIAL NO", "RANK / RATE", "NAME", "STATUS", "REPORTED / LEAVE END", "LEAVE START", "LEAVE DAYS", "TRAVEL TO SHIP", "ATTACHED BASE", "ATTACH DATE", "DAYS SINCE LEAVE", "SCHEDULED LEAVE"];
             const rows = personnelData.map(p => {
-                const { effStatus, effLastReturned, leaveEnd, travelShip } = getEffectiveState(p, refDate);
+                const { effStatus, effLastReturned, leaveEnd, travelShip, isScheduledLeave } = getEffectiveState(p, refDate);
                 let dateCol = (effStatus === 'On Board' || effStatus === 'Temp Attached') ? effLastReturned : leaveEnd;
                 let daysCol = '';
                 if ((effStatus === 'On Board' || effStatus === 'Temp Attached') && effLastReturned) {
                     const d = getDaysDifference(effLastReturned, refDate);
                     if (d !== null && d >= 0) daysCol = d;
                 }
+                const scheduledInfo = isScheduledLeave ? `${p.leaveStartDate} (${p.leaveDays}D)` : '';
                 return [
                     (p.officialNo || '').toUpperCase(), (p.rank || '').toUpperCase(), (p.fullName || '').toUpperCase(),
                     effStatus.toUpperCase(), dateCol, effStatus === 'On Leave' ? (p.leaveStartDate || '') : '',
                     effStatus === 'On Leave' ? (p.leaveDays || '') : '', effStatus === 'On Leave' ? travelShip : '',
                     effStatus === 'Temp Attached' ? (p.attachedBase || '').toUpperCase() : '',
-                    effStatus === 'Temp Attached' ? (p.attachDate || '') : '', daysCol
+                    effStatus === 'Temp Attached' ? (p.attachDate || '') : '', daysCol, scheduledInfo
                 ];
             });
             const csvBody = [headers, ...rows].map(e => e.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
@@ -763,13 +802,15 @@
                 travelHomeDate: "",
                 leaveStartDate: "",
                 leaveDays: "",
-                travelingDate: ""
+                travelingDate: "",
+                preLeaveStatus: ""
             });
         }
 
         window.openModal = function() {
             document.getElementById('personForm').reset();
             document.getElementById('docId').value = '';
+            document.getElementById('preLeaveStatusInput').value = '';
             document.getElementById('modalTitle').innerText = 'Add Personnel Record';
             toggleFormFields();
             document.getElementById('personModal').classList.remove('hidden');
@@ -788,18 +829,31 @@
             e.preventDefault();
             const docId = document.getElementById('docId').value;
             const status = document.getElementById('status').value;
+            const leaveStart = document.getElementById('leaveStartDate').value;
+            const leaveDays = document.getElementById('leaveDaysInput').value;
+            let travelHome = document.getElementById('travelHomeDate').value;
+            let travelShip = document.getElementById('travelingDate').value;
+
+            // Ensure Travel to Home & Travel to Ship are populated if Leave Start & Days exist
+            if (status === 'On Leave' && leaveStart && leaveDays) {
+                if (!travelHome) travelHome = addDaysToDateStr(leaveStart, -1);
+                if (!travelShip) travelShip = addDaysToDateStr(leaveStart, parseInt(leaveDays, 10));
+            }
+
+            const preLeaveStatus = document.getElementById('preLeaveStatusInput').value;
 
             const data = {
                 officialNo: document.getElementById('officialNo').value.trim().toUpperCase(),
                 rank: document.getElementById('rank').value.trim().toUpperCase(),
                 fullName: document.getElementById('fullName').value.trim().toUpperCase(),
                 status: status,
-                travelHomeDate: status === 'On Leave' ? document.getElementById('travelHomeDate').value : "",
-                leaveStartDate: status === 'On Leave' ? document.getElementById('leaveStartDate').value : "",
-                leaveDays: status === 'On Leave' ? document.getElementById('leaveDaysInput').value : "",
-                travelingDate: status === 'On Leave' ? document.getElementById('travelingDate').value : "",
-                attachedBase: status === 'Temp Attached' ? document.getElementById('attachedBase').value.trim().toUpperCase() : "",
-                attachDate: status === 'Temp Attached' ? document.getElementById('attachDate').value : "",
+                travelHomeDate: status === 'On Leave' ? travelHome : "",
+                leaveStartDate: status === 'On Leave' ? leaveStart : "",
+                leaveDays: status === 'On Leave' ? leaveDays : "",
+                travelingDate: status === 'On Leave' ? travelShip : "",
+                preLeaveStatus: status === 'On Leave' ? (preLeaveStatus || "On Board") : "",
+                attachedBase: (status === 'Temp Attached' || (status === 'On Leave' && preLeaveStatus === 'Temp Attached')) ? document.getElementById('attachedBase').value.trim().toUpperCase() : "",
+                attachDate: (status === 'Temp Attached' || (status === 'On Leave' && preLeaveStatus === 'Temp Attached')) ? document.getElementById('attachDate').value : "",
                 lastReturnedDate: document.getElementById('lastReturnedDate').value
             };
 
@@ -812,11 +866,10 @@
             const p = personnelData.find(item => item.id === id);
             if (!p) return;
 
-            // Sync form with real today's auto-returned status if leave already ended
-            const { effStatus, effLastReturned } = getEffectiveState(p, getLocalTodayStr());
-            const isAutoReturned = (p.status === 'On Leave' && effStatus === 'On Board');
+            const { effLastReturned, isAutoReturned } = getEffectiveState(p, getLocalTodayStr());
 
             document.getElementById('docId').value = p.id;
+            document.getElementById('preLeaveStatusInput').value = isAutoReturned ? '' : (p.preLeaveStatus || '');
             document.getElementById('officialNo').value = (p.officialNo || '').toUpperCase();
             document.getElementById('rank').value = (p.rank || '').toUpperCase();
             document.getElementById('fullName').value = (p.fullName || '').toUpperCase();
