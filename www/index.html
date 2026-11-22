@@ -5,15 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SLNS RANARISI HARD-LINE | Naval Personnel & Leave Tracker</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet">
     <style>
         body { background-color: #0f172a; color: #f8fafc; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
         .navy-card { background-color: #1e293b; border: 1px solid #334155; }
         .navy-header { background: linear-gradient(90deg, #020617 0%, #1e3a8a 100%); }
         @media print {
             .no-print { display: none !important; }
-            body { background-color: #ffffff; color: #000000; }
-            .navy-card { background-color: #ffffff; border: 1px solid #cbd5e1; color: #000000; }
+            body, .navy-card, table, tr, td, th {
+                background-color: #ffffff !important;
+                background: #ffffff !important;
+                color: #0f172a !important;
+                box-shadow: none !important;
+            }
+            .navy-card { border: 1px solid #94a3b8 !important; }
+            * { color: #0f172a !important; border-color: #cbd5e1 !important; }
+            .print-header { display: block !important; }
         }
     </style>
 </head>
@@ -44,6 +51,12 @@
 
     <!-- Main App Container -->
     <div id="appContainer" class="hidden min-h-screen flex flex-col">
+
+        <!-- Print-Only Title -->
+        <div class="hidden print-header text-center py-3 border-b mb-4">
+            <h1 class="text-xl font-bold">SLNS RANARISI — HARD-LINE REPORT</h1>
+            <p class="text-xs">Reference Date: <span id="printRefDate"></span></p>
+        </div>
 
         <!-- Top Navigation Bar -->
         <header class="navy-header border-b border-blue-800 p-4 shadow-lg sticky top-0 z-40 no-print">
@@ -85,20 +98,11 @@
         <!-- Main Content -->
         <main class="flex-grow max-w-7xl w-full mx-auto p-4 space-y-6">
 
-            <!-- Alert Banner 1: Reporting Today (Leave End Date) -->
-            <div id="reportingAlertSection" class="hidden bg-emerald-950/60 border-l-4 border-emerald-500 p-4 rounded-r-lg shadow-md">
-                <div class="flex items-center gap-3 mb-2">
-                    <i class="fa-solid fa-ship text-emerald-400 text-xl animate-pulse"></i>
-                    <h2 class="text-lg font-bold text-emerald-300">Reporting Today (Leave End Date)</h2>
-                </div>
-                <div id="reportingList" class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-2"></div>
-            </div>
-
-            <!-- Alert Banner 2: Traveling to Ship Today -->
+            <!-- Alert Banner: Traveling to Ship Today -->
             <div id="travelAlertSection" class="hidden bg-amber-950/60 border-l-4 border-amber-500 p-4 rounded-r-lg shadow-md">
                 <div class="flex items-center gap-3 mb-2">
-                    <i class="fa-solid fa-route text-amber-400 text-xl animate-pulse"></i>
-                    <h2 class="text-lg font-bold text-amber-300">Traveling to Ship Today</h2>
+                    <i class="fa-solid fa-ship text-amber-400 text-xl animate-pulse"></i>
+                    <h2 class="text-lg font-bold text-amber-300">Traveling to Ship Today (Returning from Leave)</h2>
                 </div>
                 <div id="travelingList" class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-2"></div>
             </div>
@@ -146,38 +150,43 @@
                         </div>
                         <div class="p-3 bg-amber-900/50 rounded-lg text-amber-400"><i class="fa-solid fa-route text-xl"></i></div>
                     </div>
-                    <p class="text-xs text-slate-400 mt-3">Reporting Today: <span id="statReportingToday" class="text-emerald-400 font-bold">0</span></p>
+                    <p class="text-xs text-slate-400 mt-3">Returning on selected date</p>
                 </div>
             </div>
 
             <!-- Days Since Last Leave Breakdown -->
             <div class="navy-card p-5 rounded-xl shadow">
-                <div class="flex justify-between items-center mb-4">
+                <div class="flex flex-wrap justify-between items-center gap-2 mb-4">
                     <div>
                         <h2 class="text-lg font-bold text-white"><i class="fa-solid fa-clock-rotate-left text-blue-400 mr-2"></i>Days Since Last Leave (On Board & Temp Attached)</h2>
                         <p class="text-xs text-slate-400">Click any category card below to filter the personnel table</p>
                     </div>
-                    <button onclick="filterByCategory('ALL')" class="no-print text-xs bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded text-slate-200">Show All</button>
+                    <div class="flex items-center gap-2 no-print">
+                        <button id="missingDateBtn" onclick="filterByCategory('MISSING')" class="hidden text-xs bg-amber-900/60 hover:bg-amber-800 border border-amber-500/50 px-3 py-1.5 rounded text-amber-300 font-medium">
+                            <i class="fa-solid fa-triangle-exclamation mr-1"></i>Missing Date: <span id="cat-missing">0</span>
+                        </button>
+                        <button onclick="filterByCategory('ALL')" class="text-xs bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded text-slate-200">Show All</button>
+                    </div>
                 </div>
 
                 <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                    <div onclick="filterByCategory('0-10')" class="cursor-pointer bg-slate-800/80 hover:bg-slate-700 border border-emerald-500/40 p-4 rounded-lg text-center transition">
+                    <div id="card-0-10" onclick="filterByCategory('0-10')" class="cat-card cursor-pointer bg-slate-800/80 hover:bg-slate-700 border border-emerald-500/40 p-4 rounded-lg text-center transition">
                         <span class="text-xs font-semibold text-emerald-400 uppercase">0 - 10 Days</span>
                         <h4 id="cat-0-10" class="text-2xl font-bold text-white mt-1">0</h4>
                     </div>
-                    <div onclick="filterByCategory('11-20')" class="cursor-pointer bg-slate-800/80 hover:bg-slate-700 border border-teal-500/40 p-4 rounded-lg text-center transition">
+                    <div id="card-11-20" onclick="filterByCategory('11-20')" class="cat-card cursor-pointer bg-slate-800/80 hover:bg-slate-700 border border-teal-500/40 p-4 rounded-lg text-center transition">
                         <span class="text-xs font-semibold text-teal-400 uppercase">11 - 20 Days</span>
                         <h4 id="cat-11-20" class="text-2xl font-bold text-white mt-1">0</h4>
                     </div>
-                    <div onclick="filterByCategory('21-30')" class="cursor-pointer bg-slate-800/80 hover:bg-slate-700 border border-amber-500/40 p-4 rounded-lg text-center transition">
+                    <div id="card-21-30" onclick="filterByCategory('21-30')" class="cat-card cursor-pointer bg-slate-800/80 hover:bg-slate-700 border border-amber-500/40 p-4 rounded-lg text-center transition">
                         <span class="text-xs font-semibold text-amber-400 uppercase">21 - 30 Days</span>
                         <h4 id="cat-21-30" class="text-2xl font-bold text-white mt-1">0</h4>
                     </div>
-                    <div onclick="filterByCategory('31-40')" class="cursor-pointer bg-slate-800/80 hover:bg-slate-700 border border-orange-500/40 p-4 rounded-lg text-center transition">
+                    <div id="card-31-40" onclick="filterByCategory('31-40')" class="cat-card cursor-pointer bg-slate-800/80 hover:bg-slate-700 border border-orange-500/40 p-4 rounded-lg text-center transition">
                         <span class="text-xs font-semibold text-orange-400 uppercase">30+ (31-40 Days)</span>
                         <h4 id="cat-31-40" class="text-2xl font-bold text-white mt-1">0</h4>
                     </div>
-                    <div onclick="filterByCategory('40+')" class="cursor-pointer bg-slate-800/80 hover:bg-slate-700 border border-rose-500/40 p-4 rounded-lg text-center transition">
+                    <div id="card-40+" onclick="filterByCategory('40+')" class="cat-card cursor-pointer bg-slate-800/80 hover:bg-slate-700 border border-rose-500/40 p-4 rounded-lg text-center transition">
                         <span class="text-xs font-semibold text-rose-400 uppercase">40+ Days</span>
                         <h4 id="cat-40+" class="text-2xl font-bold text-white mt-1">0</h4>
                     </div>
@@ -241,7 +250,7 @@
                     </div>
                     <div>
                         <label class="block text-xs text-amber-400 mb-1">Number of Leave Days *</label>
-                        <input type="number" id="calcLeaveDays" required min="1" onchange="calculateLeaveDates()" placeholder="e.g. 5" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white text-sm">
+                        <input type="number" id="calcLeaveDays" required min="1" oninput="calculateLeaveDates()" placeholder="e.g. 5" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white text-sm">
                     </div>
                 </div>
 
@@ -252,7 +261,7 @@
                         <span id="previewTravelHome" class="font-bold text-sky-400">-</span>
                     </div>
                     <div class="flex justify-between">
-                        <span class="text-slate-400">Leave End / Reporting Date:</span>
+                        <span class="text-slate-400">Leave End Date (Count Starts From):</span>
                         <span id="previewLastLeaveDay" class="font-bold text-emerald-400">-</span>
                     </div>
                     <div class="flex justify-between">
@@ -335,15 +344,15 @@
                         </div>
                         <div>
                             <label class="block text-xs text-amber-400 mb-1">Leave Start</label>
-                            <input type="date" id="leaveStartDate" class="w-full bg-slate-800 border border-slate-600 rounded p-1.5 text-white text-xs">
+                            <input type="date" id="leaveStartDate" onchange="autoCalcEditLeaveDates()" class="w-full bg-slate-800 border border-slate-600 rounded p-1.5 text-white text-xs">
                         </div>
                         <div>
                             <label class="block text-xs text-amber-400 mb-1">Leave Days</label>
-                            <input type="number" id="leaveDaysInput" min="1" class="w-full bg-slate-800 border border-slate-600 rounded p-1.5 text-white text-xs">
+                            <input type="number" id="leaveDaysInput" min="1" oninput="autoCalcEditLeaveDates()" class="w-full bg-slate-800 border border-slate-600 rounded p-1.5 text-white text-xs">
                         </div>
                     </div>
                     <div>
-                        <label class="block text-xs text-amber-400 mb-1">Travel to Ship Date</label>
+                        <label class="block text-xs text-amber-400 mb-1">Travel to Ship Date (Auto-calculated)</label>
                         <input type="date" id="travelingDate" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white text-sm">
                     </div>
                 </div>
@@ -398,6 +407,20 @@
             "MCPO", "FCPO", "CPO", "PO", "LS", "AB", "OS", "RCT"
         ];
 
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function getLocalTodayStr() {
+            const now = new Date();
+            return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        }
+
         function getNumericOfficialNo(offNo) {
             if (!offNo) return Number.MAX_SAFE_INTEGER;
             const digits = String(offNo).replace(/\D/g, '');
@@ -425,7 +448,7 @@
         let unsubscribeSnapshot = null;
 
         const refDateInput = document.getElementById('referenceDate');
-        refDateInput.valueAsDate = new Date();
+        refDateInput.value = getLocalTodayStr();
         refDateInput.addEventListener('change', () => renderDashboard());
 
         onAuthStateChanged(auth, (user) => {
@@ -469,17 +492,16 @@
 
         function addDaysToDateStr(dateStr, daysToAdd) {
             if (!dateStr || isNaN(daysToAdd)) return '';
-            const parts = dateStr.split('-');
-            const d = new Date(parts[0], parts[1] - 1, parts[2]);
-            d.setDate(d.getDate() + Number(daysToAdd));
-            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            const [y, m, d] = dateStr.split('-').map(Number);
+            const dt = new Date(Date.UTC(y, m - 1, d + Number(daysToAdd)));
+            return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
         }
 
         function getDaysDifference(startDateStr, endDateStr) {
             if (!startDateStr || !endDateStr) return null;
-            const s = startDateStr.split('-');
-            const e = endDateStr.split('-');
-            return Math.floor((new Date(e[0], e[1] - 1, e[2]) - new Date(s[0], s[1] - 1, s[2])) / (1000 * 60 * 60 * 24));
+            const s = startDateStr.split('-').map(Number);
+            const e = endDateStr.split('-').map(Number);
+            return Math.floor((Date.UTC(e[0], e[1] - 1, e[2]) - Date.UTC(s[0], s[1] - 1, s[2])) / (1000 * 60 * 60 * 24));
         }
 
         function getLeaveEndDate(p) {
@@ -488,7 +510,7 @@
             return '';
         }
 
-        // Auto On Board after Travel to Ship date (e.g., after Nov 15 -> Nov 16 onwards), counting from Leave End (Nov 14)
+        // Auto On Board after Travel to Ship date (e.g., Nov 24 onwards if Travel to Ship is Nov 23), counting from Leave End (Nov 22)
         function getEffectiveState(p, refDate) {
             let effStatus = p.status;
             let effLastReturned = p.lastReturnedDate || '';
@@ -503,8 +525,12 @@
         }
 
         window.openAddLeaveModal = function() {
+            const refDate = refDateInput.value;
             const select = document.getElementById('leavePersonSelect');
-            select.innerHTML = personnelData.map(p => `<option value="${p.id}">${(p.rank || '').toUpperCase()} | ${(p.officialNo || '').toUpperCase()} - ${(p.fullName || '').toUpperCase()} (${p.status})</option>`).join('');
+            select.innerHTML = personnelData.map(p => {
+                const { effStatus } = getEffectiveState(p, refDate);
+                return `<option value="${p.id}">${escapeHtml((p.rank || '').toUpperCase())} | ${escapeHtml((p.officialNo || '').toUpperCase())} - ${escapeHtml((p.fullName || '').toUpperCase())} (${effStatus})</option>`;
+            }).join('');
             document.getElementById('leaveForm').reset();
             document.getElementById('previewTravelHome').innerText = '-';
             document.getElementById('previewLastLeaveDay').innerText = '-';
@@ -522,6 +548,15 @@
             document.getElementById('previewTravelHome').innerText = addDaysToDateStr(startStr, -1);
             document.getElementById('previewLastLeaveDay').innerText = addDaysToDateStr(startStr, days - 1);
             document.getElementById('previewTravelShip').innerText = addDaysToDateStr(startStr, days);
+        }
+
+        window.autoCalcEditLeaveDates = function() {
+            const startStr = document.getElementById('leaveStartDate').value;
+            const days = parseInt(document.getElementById('leaveDaysInput').value, 10);
+            if (!startStr || !days || days < 1) return;
+
+            document.getElementById('travelHomeDate').value = addDaysToDateStr(startStr, -1);
+            document.getElementById('travelingDate').value = addDaysToDateStr(startStr, days);
         }
 
         document.getElementById('leaveForm').addEventListener('submit', async (e) => {
@@ -542,6 +577,7 @@
 
         window.renderDashboard = function() {
             const refDate = refDateInput.value;
+            document.getElementById('printRefDate').innerText = refDate;
             const searchQuery = document.getElementById('searchInput').value.toUpperCase();
             const statusFilter = document.getElementById('statusFilter').value;
 
@@ -550,8 +586,7 @@
             let onLeaveCount = 0;
             let tempAttachCount = 0;
             let travelingTodayList = [];
-            let reportingTodayList = [];
-            let cats = { '0-10': 0, '11-20': 0, '21-30': 0, '31-40': 0, '40+': 0 };
+            let cats = { '0-10': 0, '11-20': 0, '21-30': 0, '31-40': 0, '40+': 0, 'MISSING': 0 };
 
             const tbody = document.getElementById('personnelTableBody');
             tbody.innerHTML = '';
@@ -568,11 +603,7 @@
                 if (effStatus === 'On Leave') onLeaveCount++;
                 if (effStatus === 'Temp Attached') tempAttachCount++;
 
-                // Reporting Today = Leave End Date (e.g. Nov 14)
-                if (effStatus === 'On Leave' && leaveEnd === refDate) {
-                    reportingTodayList.push({ ...p, officialNo: offNo, rank, fullName, leaveEnd });
-                }
-                // Traveling to Ship Today (e.g. Nov 15)
+                // Traveling to Ship Today ONLY on travelShip date (e.g. Nov 23)
                 if (effStatus === 'On Leave' && travelShip === refDate) {
                     travelingTodayList.push({ ...p, officialNo: offNo, rank, fullName, leaveEnd });
                 }
@@ -580,13 +611,19 @@
                 // Days Since Last Leave (On Board & Temp Attached)
                 let daysSinceLeave = null;
                 let dayCategory = null;
-                if ((effStatus === 'On Board' || effStatus === 'Temp Attached') && effLastReturned) {
-                    daysSinceLeave = getDaysDifference(effLastReturned, refDate);
-                    if (daysSinceLeave >= 0 && daysSinceLeave <= 10) { cats['0-10']++; dayCategory = '0-10'; }
-                    else if (daysSinceLeave >= 11 && daysSinceLeave <= 20) { cats['11-20']++; dayCategory = '11-20'; }
-                    else if (daysSinceLeave >= 21 && daysSinceLeave <= 30) { cats['21-30']++; dayCategory = '21-30'; }
-                    else if (daysSinceLeave >= 31 && daysSinceLeave <= 40) { cats['31-40']++; dayCategory = '31-40'; }
-                    else if (daysSinceLeave > 40) { cats['40+']++; dayCategory = '40+'; }
+                if (effStatus === 'On Board' || effStatus === 'Temp Attached') {
+                    if (effLastReturned) {
+                        daysSinceLeave = getDaysDifference(effLastReturned, refDate);
+                        if (daysSinceLeave >= 0 && daysSinceLeave <= 10) { cats['0-10']++; dayCategory = '0-10'; }
+                        else if (daysSinceLeave >= 11 && daysSinceLeave <= 20) { cats['11-20']++; dayCategory = '11-20'; }
+                        else if (daysSinceLeave >= 21 && daysSinceLeave <= 30) { cats['21-30']++; dayCategory = '21-30'; }
+                        else if (daysSinceLeave >= 31 && daysSinceLeave <= 40) { cats['31-40']++; dayCategory = '31-40'; }
+                        else if (daysSinceLeave > 40) { cats['40+']++; dayCategory = '40+'; }
+                        else { cats['MISSING']++; dayCategory = 'MISSING'; }
+                    } else {
+                        cats['MISSING']++;
+                        dayCategory = 'MISSING';
+                    }
                 }
 
                 if (statusFilter !== 'ALL' && effStatus !== statusFilter) return;
@@ -599,26 +636,26 @@
 
                 let reportedOrEndHtml = '<span class="text-slate-500">-</span>';
                 if (effStatus === 'On Board' || effStatus === 'Temp Attached') {
-                    reportedOrEndHtml = `<span class="text-emerald-400">${effLastReturned || '-'}</span>`;
+                    reportedOrEndHtml = `<span class="text-emerald-400">${escapeHtml(effLastReturned) || '-'}</span>`;
                 } else if (effStatus === 'On Leave') {
-                    reportedOrEndHtml = `<span class="text-rose-400 font-medium">${leaveEnd || '-'}</span>`;
+                    reportedOrEndHtml = `<span class="text-rose-400 font-medium">${escapeHtml(leaveEnd) || '-'}</span>`;
                 }
 
                 let leaveOrAttachInfoHtml = '<span class="text-slate-500">-</span>';
                 if (effStatus === 'On Leave') {
-                    leaveOrAttachInfoHtml = `<span class="text-slate-300">${p.leaveStartDate || '-'} (${p.leaveDays || '?'}D)</span>`;
+                    leaveOrAttachInfoHtml = `<span class="text-slate-300">${escapeHtml(p.leaveStartDate) || '-'} (${escapeHtml(p.leaveDays) || '?'}D)</span>`;
                 } else if (effStatus === 'Temp Attached') {
-                    leaveOrAttachInfoHtml = `<span class="text-purple-300 font-medium">${attachedBase || 'ATTACHED'}</span> <span class="text-slate-400">(${p.attachDate || '-'})</span>`;
+                    leaveOrAttachInfoHtml = `<span class="text-purple-300 font-medium">${escapeHtml(attachedBase) || 'ATTACHED'}</span> <span class="text-slate-400">(${escapeHtml(p.attachDate) || '-'})</span>`;
                 }
 
                 tbody.innerHTML += `
                     <tr class="hover:bg-slate-800/50 transition">
-                        <td class="p-3 font-mono text-xs text-slate-300 whitespace-nowrap">${offNo}</td>
-                        <td class="p-3 font-semibold text-white whitespace-nowrap">${rank} ${fullName}</td>
-                        <td class="p-3 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap inline-block ${badgeClass}">${effStatus}</span></td>
+                        <td class="p-3 font-mono text-xs text-slate-300 whitespace-nowrap">${escapeHtml(offNo)}</td>
+                        <td class="p-3 font-semibold text-white whitespace-nowrap">${escapeHtml(rank)} ${escapeHtml(fullName)}</td>
+                        <td class="p-3 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap inline-block ${badgeClass}">${escapeHtml(effStatus)}</span></td>
                         <td class="p-3 text-xs whitespace-nowrap">${reportedOrEndHtml}</td>
                         <td class="p-3 text-xs whitespace-nowrap">${leaveOrAttachInfoHtml}</td>
-                        <td class="p-3 text-amber-400 text-xs font-medium whitespace-nowrap">${effStatus === 'On Leave' ? (travelShip || '-') : '-'}</td>
+                        <td class="p-3 text-amber-400 text-xs font-medium whitespace-nowrap">${effStatus === 'On Leave' ? (escapeHtml(travelShip) || '-') : '-'}</td>
                         <td class="p-3 font-bold whitespace-nowrap ${daysSinceLeave > 30 ? 'text-rose-400' : 'text-emerald-400'}">
                             ${daysSinceLeave !== null && daysSinceLeave >= 0 ? daysSinceLeave + ' DAYS' : '-'}
                         </td>
@@ -640,7 +677,6 @@
             document.getElementById('statLeavePct').innerText = `${total > 0 ? ((onLeaveCount / total) * 100).toFixed(1) : 0}%`;
             document.getElementById('statTempAttach').innerText = tempAttachCount;
             document.getElementById('statTravelingToday').innerText = travelingTodayList.length;
-            document.getElementById('statReportingToday').innerText = reportingTodayList.length;
 
             document.getElementById('cat-0-10').innerText = cats['0-10'];
             document.getElementById('cat-11-20').innerText = cats['11-20'];
@@ -648,27 +684,19 @@
             document.getElementById('cat-31-40').innerText = cats['31-40'];
             document.getElementById('cat-40+').innerText = cats['40+'];
 
-            // Banner 1: Reporting Today
-            const repSection = document.getElementById('reportingAlertSection');
-            const repContainer = document.getElementById('reportingList');
-            if (reportingTodayList.length > 0) {
-                repSection.classList.remove('hidden');
-                repContainer.innerHTML = reportingTodayList.map(p => `
-                    <div class="bg-slate-900 border border-emerald-500/40 p-3 rounded-lg flex justify-between items-center">
-                        <div>
-                            <p class="font-bold text-white text-sm">${p.rank} ${p.fullName}</p>
-                            <p class="text-xs text-slate-400">${p.officialNo}</p>
-                        </div>
-                        <button onclick="markReturned('${p.id}', '${p.leaveEnd}')" class="no-print bg-emerald-600 hover:bg-emerald-500 text-white text-xs px-2.5 py-1.5 rounded font-semibold whitespace-nowrap">
-                            Mark On Board
-                        </button>
-                    </div>
-                `).join('');
-            } else {
-                repSection.classList.add('hidden');
+            // Missing Return Date Indicator
+            const missingBtn = document.getElementById('missingDateBtn');
+            document.getElementById('cat-missing').innerText = cats['MISSING'];
+            missingBtn.classList.toggle('hidden', cats['MISSING'] === 0);
+
+            // Highlight active category card
+            document.querySelectorAll('.cat-card').forEach(el => el.classList.remove('ring-2', 'ring-white'));
+            if (currentDayCategoryFilter !== 'ALL' && currentDayCategoryFilter !== 'MISSING') {
+                const activeCard = document.getElementById(`card-${currentDayCategoryFilter}`);
+                if (activeCard) activeCard.classList.add('ring-2', 'ring-white');
             }
 
-            // Banner 2: Traveling to Ship Today
+            // Banner: Traveling to Ship Today
             const alertSection = document.getElementById('travelAlertSection');
             const travelContainer = document.getElementById('travelingList');
             if (travelingTodayList.length > 0) {
@@ -676,8 +704,8 @@
                 travelContainer.innerHTML = travelingTodayList.map(p => `
                     <div class="bg-slate-900 border border-amber-500/40 p-3 rounded-lg flex justify-between items-center">
                         <div>
-                            <p class="font-bold text-white text-sm">${p.rank} ${p.fullName}</p>
-                            <p class="text-xs text-slate-400">${p.officialNo}</p>
+                            <p class="font-bold text-white text-sm">${escapeHtml(p.rank)} ${escapeHtml(p.fullName)}</p>
+                            <p class="text-xs text-slate-400">${escapeHtml(p.officialNo)}</p>
                         </div>
                         <button onclick="markReturned('${p.id}', '${p.leaveEnd}')" class="no-print bg-emerald-600 hover:bg-emerald-500 text-white text-xs px-2.5 py-1.5 rounded font-semibold whitespace-nowrap">
                             Mark On Board
@@ -702,27 +730,31 @@
                 }
                 return [
                     (p.officialNo || '').toUpperCase(), (p.rank || '').toUpperCase(), (p.fullName || '').toUpperCase(),
-                    effStatus.toUpperCase(), dateCol, p.leaveStartDate || '', p.leaveDays || '',
-                    effStatus === 'On Leave' ? travelShip : '', (p.attachedBase || '').toUpperCase(), p.attachDate || '', daysCol
+                    effStatus.toUpperCase(), dateCol, effStatus === 'On Leave' ? (p.leaveStartDate || '') : '',
+                    effStatus === 'On Leave' ? (p.leaveDays || '') : '', effStatus === 'On Leave' ? travelShip : '',
+                    effStatus === 'Temp Attached' ? (p.attachedBase || '').toUpperCase() : '',
+                    effStatus === 'Temp Attached' ? (p.attachDate || '') : '', daysCol
                 ];
             });
-            const csvContent = "data:text/csv;charset=utf-8," + [headers, ...rows].map(e => e.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+            const csvBody = [headers, ...rows].map(e => e.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+            const blob = new Blob(["\uFEFF" + csvBody], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
-            link.setAttribute("href", encodeURI(csvContent));
-            link.setAttribute("download", `HARD-LINE_Report_${refDate}.csv`);
+            link.href = url;
+            link.download = `SLNS_RANARISI_HARD-LINE_${refDate}.csv`;
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
+            URL.revokeObjectURL(url);
         }
 
         window.filterByCategory = function(cat) {
             currentDayCategoryFilter = cat;
-            document.getElementById('activeFilterBadge').innerText = cat === 'ALL' ? 'ALL' : `DAYS: ${cat}`;
+            document.getElementById('activeFilterBadge').innerText = cat === 'ALL' ? 'ALL' : (cat === 'MISSING' ? 'MISSING DATE' : `DAYS: ${cat}`);
             if (cat !== 'ALL') document.getElementById('statusFilter').value = 'ALL';
             renderDashboard();
         }
 
-        // Marks On Board and sets Last Returned Date to Leave End Date (e.g. Nov 14)
         window.markReturned = async function(id, leaveEndDate) {
             const returnDate = leaveEndDate || refDateInput.value;
             await updateDoc(doc(db, "hardline_personnel", id), {
@@ -755,17 +787,19 @@
         document.getElementById('personForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             const docId = document.getElementById('docId').value;
+            const status = document.getElementById('status').value;
+
             const data = {
                 officialNo: document.getElementById('officialNo').value.trim().toUpperCase(),
                 rank: document.getElementById('rank').value.trim().toUpperCase(),
                 fullName: document.getElementById('fullName').value.trim().toUpperCase(),
-                status: document.getElementById('status').value,
-                travelHomeDate: document.getElementById('travelHomeDate').value,
-                leaveStartDate: document.getElementById('leaveStartDate').value,
-                leaveDays: document.getElementById('leaveDaysInput').value,
-                travelingDate: document.getElementById('travelingDate').value,
-                attachedBase: document.getElementById('attachedBase').value.trim().toUpperCase(),
-                attachDate: document.getElementById('attachDate').value,
+                status: status,
+                travelHomeDate: status === 'On Leave' ? document.getElementById('travelHomeDate').value : "",
+                leaveStartDate: status === 'On Leave' ? document.getElementById('leaveStartDate').value : "",
+                leaveDays: status === 'On Leave' ? document.getElementById('leaveDaysInput').value : "",
+                travelingDate: status === 'On Leave' ? document.getElementById('travelingDate').value : "",
+                attachedBase: status === 'Temp Attached' ? document.getElementById('attachedBase').value.trim().toUpperCase() : "",
+                attachDate: status === 'Temp Attached' ? document.getElementById('attachDate').value : "",
                 lastReturnedDate: document.getElementById('lastReturnedDate').value
             };
 
@@ -777,18 +811,23 @@
         window.editPerson = function(id) {
             const p = personnelData.find(item => item.id === id);
             if (!p) return;
+
+            // Sync form with real today's auto-returned status if leave already ended
+            const { effStatus, effLastReturned } = getEffectiveState(p, getLocalTodayStr());
+            const isAutoReturned = (p.status === 'On Leave' && effStatus === 'On Board');
+
             document.getElementById('docId').value = p.id;
             document.getElementById('officialNo').value = (p.officialNo || '').toUpperCase();
             document.getElementById('rank').value = (p.rank || '').toUpperCase();
             document.getElementById('fullName').value = (p.fullName || '').toUpperCase();
-            document.getElementById('status').value = p.status;
-            document.getElementById('travelHomeDate').value = p.travelHomeDate || '';
-            document.getElementById('leaveStartDate').value = p.leaveStartDate || '';
-            document.getElementById('leaveDaysInput').value = p.leaveDays || '';
-            document.getElementById('travelingDate').value = p.travelingDate || '';
+            document.getElementById('status').value = isAutoReturned ? 'On Board' : p.status;
+            document.getElementById('travelHomeDate').value = isAutoReturned ? '' : (p.travelHomeDate || '');
+            document.getElementById('leaveStartDate').value = isAutoReturned ? '' : (p.leaveStartDate || '');
+            document.getElementById('leaveDaysInput').value = isAutoReturned ? '' : (p.leaveDays || '');
+            document.getElementById('travelingDate').value = isAutoReturned ? '' : (p.travelingDate || '');
             document.getElementById('attachedBase').value = (p.attachedBase || '').toUpperCase();
             document.getElementById('attachDate').value = p.attachDate || '';
-            document.getElementById('lastReturnedDate').value = p.lastReturnedDate || '';
+            document.getElementById('lastReturnedDate').value = isAutoReturned ? effLastReturned : (p.lastReturnedDate || '');
             document.getElementById('modalTitle').innerText = 'Edit Personnel Record';
             toggleFormFields();
             document.getElementById('personModal').classList.remove('hidden');
