@@ -12,14 +12,21 @@
         .navy-header { background: linear-gradient(90deg, #020617 0%, #1e3a8a 100%); }
         @media print {
             .no-print { display: none !important; }
-            body, .navy-card, table, tr, td, th {
-                background-color: #ffffff !important;
+            html, body {
                 background: #ffffff !important;
+                background-color: #ffffff !important;
+            }
+            * {
+                background: transparent !important;
+                background-color: transparent !important;
+                background-image: none !important;
                 color: #0f172a !important;
+                border-color: #cbd5e1 !important;
                 box-shadow: none !important;
             }
             .navy-card { border: 1px solid #94a3b8 !important; }
-            * { color: #0f172a !important; border-color: #cbd5e1 !important; }
+            thead { display: table-header-group; }
+            tr { page-break-inside: avoid; break-inside: avoid; }
             .print-header { display: block !important; }
         }
     </style>
@@ -181,7 +188,7 @@
                         <button id="missingDateBtn" onclick="filterByCategory('MISSING')" class="hidden text-xs bg-amber-900/60 hover:bg-amber-800 border border-amber-500/50 px-3 py-1.5 rounded text-amber-300 font-medium">
                             <i class="fa-solid fa-triangle-exclamation mr-1"></i>Missing Date: <span id="cat-missing">0</span>
                         </button>
-                        <button onclick="filterByCategory('ALL')" class="text-xs bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded text-slate-200">Show All</button>
+                        <button onclick="resetAllFilters()" class="text-xs bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded text-slate-200">Show All</button>
                     </div>
                 </div>
 
@@ -249,23 +256,24 @@
         </main>
     </div>
 
-    <!-- Add Leave Modal -->
+    <!-- Add / Extend Leave Modal -->
     <div id="leaveModal" class="hidden fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-50 no-print">
         <div class="navy-card w-full max-w-lg rounded-xl shadow-2xl overflow-hidden">
             <div class="bg-slate-900 px-6 py-4 border-b border-slate-700 flex justify-between items-center">
-                <h3 class="text-lg font-bold text-white"><i class="fa-solid fa-suitcase-rolling text-rose-400 mr-2"></i>Add / Schedule Leave</h3>
+                <h3 id="leaveModalTitle" class="text-lg font-bold text-white"><i class="fa-solid fa-suitcase-rolling text-rose-400 mr-2"></i>Add / Schedule Leave</h3>
                 <button onclick="closeAddLeaveModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-xl"></i></button>
             </div>
             <form id="leaveForm" class="p-6 space-y-4">
                 <div>
                     <label class="block text-xs text-slate-400 mb-1">Select Personnel *</label>
-                    <select id="leavePersonSelect" required onchange="checkSelectedLeaveWarning()" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white text-sm uppercase"></select>
+                    <select id="leavePersonSelect" required onchange="onLeavePersonChange()" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white text-sm uppercase"></select>
                     <p id="leaveOverlapWarning" class="hidden text-[11px] text-amber-400 mt-1.5 bg-amber-950/50 border border-amber-500/40 rounded px-2.5 py-1.5"></p>
+                    <p id="leaveExtendBanner" class="hidden text-[11px] text-cyan-300 mt-1.5 bg-cyan-950/50 border border-cyan-500/40 rounded px-2.5 py-1.5"></p>
                 </div>
 
                 <div>
                     <label class="block text-xs text-slate-400 mb-1">Leave Type *</label>
-                    <select id="leaveTypeSelect" onchange="calculateLeaveDates()" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white text-sm font-semibold">
+                    <select id="leaveTypeSelect" onchange="onLeaveTypeChange()" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white text-sm font-semibold">
                         <option value="On Leave">Normal Leave (With Travel Days)</option>
                         <option value="Sick Leave">Sick Leave (No Travel Days)</option>
                     </select>
@@ -277,7 +285,7 @@
                         <input type="date" id="calcLeaveStart" required onchange="calculateLeaveDates()" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white text-sm">
                     </div>
                     <div>
-                        <label class="block text-xs text-amber-400 mb-1">Number of Leave Days *</label>
+                        <label id="calcLeaveDaysLabel" class="block text-xs text-amber-400 mb-1">Number of Leave Days *</label>
                         <input type="number" id="calcLeaveDays" required min="1" oninput="calculateLeaveDates()" placeholder="e.g. 5" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white text-sm">
                     </div>
                 </div>
@@ -361,7 +369,7 @@
                 </div>
                 <div>
                     <label class="block text-xs text-slate-400 mb-1">Current Status *</label>
-                    <select id="status" onchange="toggleFormFields()" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white text-sm">
+                    <select id="status" onchange="toggleFormFields(true)" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white text-sm">
                         <option value="On Board">On Board</option>
                         <option value="On Leave">On Leave (Normal / Scheduled)</option>
                         <option value="Sick Leave">Sick Leave (No Travel)</option>
@@ -491,6 +499,7 @@
         let personnelData = [];
         let currentDayCategoryFilter = 'ALL';
         let unsubscribeSnapshot = null;
+        let isExtendSickMode = false;
 
         const refDateInput = document.getElementById('referenceDate');
         refDateInput.value = getLocalTodayStr();
@@ -518,6 +527,19 @@
                     unsubscribeSnapshot();
                     unsubscribeSnapshot = null;
                 }
+                // Clear all state & UI on logout
+                personnelData = [];
+                currentDayCategoryFilter = 'ALL';
+                isExtendSickMode = false;
+                document.getElementById('statusFilter').value = 'ALL';
+                document.getElementById('searchInput').value = '';
+                updateFilterBadge();
+                document.getElementById('personnelTableBody').innerHTML = '';
+                document.getElementById('travelingList').innerHTML = '';
+                document.getElementById('travelAlertSection').classList.add('hidden');
+                closeModal();
+                closeAddLeaveModal();
+
                 document.getElementById('appContainer').classList.add('hidden');
                 document.getElementById('loginScreen').classList.remove('hidden');
             }
@@ -591,9 +613,19 @@
         }
 
         function getTravelHomeDate(p) {
-            if (p.status === 'Sick Leave') return '';
+            if (p.status !== 'On Leave') return '';
             if (p.travelHomeDate) return p.travelHomeDate;
             if (p.leaveStartDate) return addDaysToDateStr(p.leaveStartDate, -1);
+            return '';
+        }
+
+        function getTravelShipDate(p) {
+            if (p.status !== 'On Leave') return '';
+            if (p.travelingDate) return p.travelingDate;
+            const days = parseInt(p.leaveDays, 10);
+            if (p.leaveStartDate && !isNaN(days) && days >= 1) {
+                return addDaysToDateStr(p.leaveStartDate, days);
+            }
             return '';
         }
 
@@ -625,7 +657,7 @@
 
             const travelHome = getTravelHomeDate(p);
             const leaveEnd = getLeaveEndDate(p);
-            const travelShip = p.status === 'On Leave' ? (p.travelingDate || '') : '';
+            const travelShip = getTravelShipDate(p);
             const sickReturnDate = p.status === 'Sick Leave' ? getSickReturnDate(p) : '';
 
             if (p.status === 'On Leave') {
@@ -645,7 +677,6 @@
                     scheduledLeaveType = 'Sick Leave';
                 } else if (leaveEnd && refDate > leaveEnd) {
                     effStatus = (p.preLeaveStatus === 'Temp Attached') ? 'Temp Attached' : 'On Board';
-                    // IMPORTANT: Preserve previous Normal Leave date; do NOT reset!
                     effLastReturned = p.lastReturnedDate || '';
                     isAutoReturned = true;
                     if (sickReturnDate && refDate === sickReturnDate) {
@@ -676,17 +707,30 @@
         }
 
         window.onStatusFilterChange = function() {
+            const statusVal = document.getElementById('statusFilter').value;
+            if (statusVal === 'On Leave' || statusVal === 'Sick Leave' || statusVal === 'ALL_LEAVE') {
+                currentDayCategoryFilter = 'ALL';
+                updateFilterBadge();
+            }
+            renderDashboard();
+        };
+
+        window.resetAllFilters = function() {
             currentDayCategoryFilter = 'ALL';
+            document.getElementById('statusFilter').value = 'ALL';
+            document.getElementById('searchInput').value = '';
             updateFilterBadge();
             renderDashboard();
         };
 
-        window.openAddLeaveModal = function(preselectId = null, preselectType = 'On Leave', preselectStartDate = '') {
-            if (personnelData.length === 0) {
-                alert("Please add personnel records first.");
-                return;
-            }
-            const refDate = getActiveRefDate();
+        function exitExtendSickUI() {
+            isExtendSickMode = false;
+            document.getElementById('leaveModalTitle').innerHTML = '<i class="fa-solid fa-suitcase-rolling text-rose-400 mr-2"></i>Add / Schedule Leave';
+            document.getElementById('calcLeaveDaysLabel').innerText = 'Number of Leave Days *';
+            document.getElementById('leaveExtendBanner').classList.add('hidden');
+        }
+
+        function populateLeavePersonDropdown(refDate) {
             const select = document.getElementById('leavePersonSelect');
             select.innerHTML = personnelData.map(p => {
                 const { effStatus, isScheduledLeave, scheduledLeaveType } = getEffectiveState(p, refDate);
@@ -695,24 +739,75 @@
                     : effStatus;
                 return `<option value="${escapeHtml(p.id)}">${escapeHtml((p.rank || '').toUpperCase())} | ${escapeHtml((p.officialNo || '').toUpperCase())} - ${escapeHtml((p.fullName || '').toUpperCase())} (${escapeHtml(statusLabel)})</option>`;
             }).join('');
+        }
 
+        window.openAddLeaveModal = function() {
+            if (personnelData.length === 0) {
+                alert("Please add personnel records first.");
+                return;
+            }
+            exitExtendSickUI();
+            populateLeavePersonDropdown(getActiveRefDate());
             document.getElementById('leaveForm').reset();
-            if (preselectId) select.value = preselectId;
-            document.getElementById('leaveTypeSelect').value = preselectType;
-            if (preselectStartDate) document.getElementById('calcLeaveStart').value = preselectStartDate;
-
+            document.getElementById('leaveTypeSelect').value = 'On Leave';
             calculateLeaveDates();
             checkSelectedLeaveWarning();
             document.getElementById('leaveModal').classList.remove('hidden');
         };
 
+        // Preserves original Sick Leave Start Date when extending so active/past days are never overwritten
+        window.openExtendSickModal = function(personId) {
+            const person = personnelData.find(item => item.id === personId);
+            if (!person) return;
+
+            isExtendSickMode = true;
+            populateLeavePersonDropdown(getActiveRefDate());
+            document.getElementById('leaveForm').reset();
+            document.getElementById('leavePersonSelect').value = personId;
+            document.getElementById('leaveTypeSelect').value = 'Sick Leave';
+
+            const prevDays = parseInt(person.leaveDays, 10) || 1;
+            const origStart = person.leaveStartDate || getActiveRefDate();
+            document.getElementById('calcLeaveStart').value = origStart;
+            document.getElementById('calcLeaveDays').value = prevDays + 1;
+
+            document.getElementById('leaveModalTitle').innerHTML = '<i class="fa-solid fa-notes-medical text-cyan-400 mr-2"></i>Extend Sick Leave';
+            document.getElementById('calcLeaveDaysLabel').innerText = 'New Total Sick Days *';
+
+            const extendBanner = document.getElementById('leaveExtendBanner');
+            extendBanner.innerHTML = `<i class="fa-solid fa-notes-medical mr-1"></i>Extending continuous Sick Leave from <b>${escapeHtml(origStart)}</b> (previously <b>${prevDays}D</b>). Enter the new <b>total</b> days.`;
+            extendBanner.classList.remove('hidden');
+            document.getElementById('leaveOverlapWarning').classList.add('hidden');
+
+            calculateLeaveDates();
+            document.getElementById('leaveModal').classList.remove('hidden');
+        };
+
         window.closeAddLeaveModal = function() {
+            exitExtendSickUI();
             document.getElementById('leaveModal').classList.add('hidden');
         };
 
+        window.onLeavePersonChange = function() {
+            if (isExtendSickMode) exitExtendSickUI();
+            checkSelectedLeaveWarning();
+        };
+
+        window.onLeaveTypeChange = function() {
+            if (isExtendSickMode && document.getElementById('leaveTypeSelect').value !== 'Sick Leave') {
+                exitExtendSickUI();
+                checkSelectedLeaveWarning();
+            }
+            calculateLeaveDates();
+        };
+
         window.checkSelectedLeaveWarning = function() {
-            const personId = document.getElementById('leavePersonSelect').value;
             const warnEl = document.getElementById('leaveOverlapWarning');
+            if (isExtendSickMode) {
+                warnEl.classList.add('hidden');
+                return;
+            }
+            const personId = document.getElementById('leavePersonSelect').value;
             const person = personnelData.find(item => item.id === personId);
             if (!person) {
                 warnEl.classList.add('hidden');
@@ -792,9 +887,15 @@
             if (!personId || !startStr || isNaN(days) || days < 1) return;
 
             const person = personnelData.find(item => item.id === personId);
+            const todayStr = getLocalTodayStr();
+            const newEndDate = addDaysToDateStr(startStr, days - 1);
+            const newReportDate = addDaysToDateStr(startStr, days);
+
             if (person) {
-                const todayState = getEffectiveState(person, getLocalTodayStr());
-                if (todayState.effStatus === 'On Leave' || todayState.effStatus === 'Sick Leave') {
+                const todayState = getEffectiveState(person, todayStr);
+                if (isExtendSickMode && isSick) {
+                    if (!confirm(`Extend Sick Leave for ${person.rank} ${person.fullName}?\n\nStart: ${startStr}\nTotal Days: ${days}\nLast Day: ${newEndDate}\nNew Reporting Date: ${newReportDate}`)) return;
+                } else if (todayState.effStatus === 'On Leave' || todayState.effStatus === 'Sick Leave') {
                     if (!confirm(`${person.rank} ${person.fullName} is currently on ${todayState.effStatus.toUpperCase()}. Overwrite active leave dates?`)) return;
                 } else if (todayState.isScheduledLeave) {
                     if (!confirm(`${person.rank} ${person.fullName} already has a scheduled ${todayState.scheduledLeaveType}. Replace it?`)) return;
@@ -815,7 +916,7 @@
                 };
 
                 if (person) {
-                    const todayState = getEffectiveState(person, getLocalTodayStr());
+                    const todayState = getEffectiveState(person, todayStr);
                     if (todayState.effStatus === 'Temp Attached') {
                         updatePayload.preLeaveStatus = 'Temp Attached';
                     } else if (todayState.effStatus === 'On Leave' || todayState.effStatus === 'Sick Leave') {
@@ -823,9 +924,15 @@
                     } else {
                         updatePayload.preLeaveStatus = 'On Board';
                     }
-                    // Preserve auto-returned Normal Leave end date before saving new leave
+
+                    // Preserve completed Normal Leave end date before overwriting with new leave
                     if (todayState.isAutoReturned && todayState.effLastReturned) {
                         updatePayload.lastReturnedDate = todayState.effLastReturned;
+                    } else if (isSick && person.status === 'On Leave') {
+                        const prevLeaveEnd = getLeaveEndDate(person);
+                        if (prevLeaveEnd && startStr > prevLeaveEnd) {
+                            updatePayload.lastReturnedDate = prevLeaveEnd;
+                        }
                     }
                 }
 
@@ -988,6 +1095,11 @@
                     travelOrReportHtml = `<span class="text-amber-300 font-bold">Report Today</span>`;
                 }
 
+                const hasValidDays = daysSinceLeave !== null && daysSinceLeave >= 0;
+                const daysColorClass = !hasValidDays
+                    ? 'text-slate-500'
+                    : (daysSinceLeave > 30 ? 'text-rose-400' : 'text-emerald-400');
+
                 rowsHtml.push(`
                     <tr class="hover:bg-slate-800/50 transition">
                         <td class="p-3 font-mono text-xs text-slate-300 whitespace-nowrap">${escapeHtml(offNo)}</td>
@@ -996,8 +1108,8 @@
                         <td class="p-3 text-xs whitespace-nowrap">${reportedOrEndHtml}</td>
                         <td class="p-3 text-xs whitespace-nowrap">${leaveOrAttachInfoHtml}</td>
                         <td class="p-3 text-xs whitespace-nowrap">${travelOrReportHtml}</td>
-                        <td class="p-3 font-bold whitespace-nowrap ${daysSinceLeave !== null && daysSinceLeave > 30 ? 'text-rose-400' : 'text-emerald-400'}">
-                            ${daysSinceLeave !== null && daysSinceLeave >= 0 ? daysSinceLeave + ' DAYS' : '-'}
+                        <td class="p-3 font-bold whitespace-nowrap ${daysColorClass}">
+                            ${hasValidDays ? daysSinceLeave + ' DAYS' : '-'}
                         </td>
                         <td class="p-3 text-right space-x-2 whitespace-nowrap no-print">
                             <button onclick="editPerson('${escapeHtml(p.id)}')" class="text-blue-400 hover:text-blue-300" title="Edit"><i class="fa-solid fa-pen-to-square"></i></button>
@@ -1061,13 +1173,14 @@
                                     <button onclick="confirmSickReturned('${escapeHtml(p.id)}')" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs px-2.5 py-1 rounded font-semibold whitespace-nowrap">
                                         Confirm Reported
                                     </button>
-                                    <button onclick="openAddLeaveModal('${escapeHtml(p.id)}', 'Sick Leave', '${escapeHtml(p.sickReturnDate)}')" class="bg-cyan-700 hover:bg-cyan-600 text-white text-xs px-2.5 py-1 rounded font-semibold whitespace-nowrap">
+                                    <button onclick="openExtendSickModal('${escapeHtml(p.id)}')" class="bg-cyan-700 hover:bg-cyan-600 text-white text-xs px-2.5 py-1 rounded font-semibold whitespace-nowrap">
                                         Extend Sick
                                     </button>
                                 </div>
                             </div>
                         `;
                     }
+                    const returnBtnLabel = p.preLeaveStatus === 'Temp Attached' ? 'Mark Returned' : 'Mark On Board';
                     return `
                         <div class="bg-slate-900 border border-amber-500/40 p-3 rounded-lg flex justify-between items-center gap-2">
                             <div>
@@ -1078,7 +1191,7 @@
                                 <p class="text-xs text-slate-400">${escapeHtml(p.officialNo)}</p>
                             </div>
                             <button onclick="markReturned('${escapeHtml(p.id)}', '${escapeHtml(p.leaveEnd)}')" class="no-print bg-emerald-600 hover:bg-emerald-500 text-white text-xs px-2.5 py-1.5 rounded font-semibold whitespace-nowrap">
-                                Mark On Board
+                                ${returnBtnLabel}
                             </button>
                         </div>
                     `;
@@ -1139,25 +1252,44 @@
         window.filterByCategory = function(cat) {
             currentDayCategoryFilter = cat;
             updateFilterBadge();
-            if (cat !== 'ALL') document.getElementById('statusFilter').value = 'ALL';
+            if (cat !== 'ALL') {
+                const statusVal = document.getElementById('statusFilter').value;
+                if (statusVal === 'On Leave' || statusVal === 'Sick Leave' || statusVal === 'ALL_LEAVE') {
+                    document.getElementById('statusFilter').value = 'ALL';
+                }
+            }
             renderDashboard();
         };
 
-        // Normal Leave manual return (resets lastReturnedDate to Normal Leave end date)
+        // Normal Leave manual return (preserves Temp Attached status & attachment details if applicable)
         window.markReturned = async function(id, leaveEndDate) {
-            const returnDate = leaveEndDate || getActiveRefDate();
+            const person = personnelData.find(item => item.id === id);
+            const refDate = getActiveRefDate();
+            const todayStr = getLocalTodayStr();
+            const restoredStatus = (person && person.preLeaveStatus === 'Temp Attached') ? 'Temp Attached' : 'On Board';
+            const dateWarn = refDate !== todayStr ? `\n\nNote: Reference Date is ${refDate} (Today is ${todayStr}).` : '';
+
+            if (person && !confirm(`Confirm ${person.rank} ${person.fullName} returned to ${restoredStatus}?${dateWarn}`)) {
+                return;
+            }
+
+            const returnDate = leaveEndDate || refDate;
+            const payload = {
+                status: restoredStatus,
+                lastReturnedDate: returnDate,
+                travelHomeDate: "",
+                leaveStartDate: "",
+                leaveDays: "",
+                travelingDate: "",
+                preLeaveStatus: ""
+            };
+            if (restoredStatus !== 'Temp Attached') {
+                payload.attachedBase = "";
+                payload.attachDate = "";
+            }
+
             try {
-                await updateDoc(doc(db, "hardline_personnel", id), {
-                    status: "On Board",
-                    lastReturnedDate: returnDate,
-                    travelHomeDate: "",
-                    leaveStartDate: "",
-                    leaveDays: "",
-                    travelingDate: "",
-                    preLeaveStatus: "",
-                    attachedBase: "",
-                    attachDate: ""
-                });
+                await updateDoc(doc(db, "hardline_personnel", id), payload);
             } catch (err) {
                 console.error("Mark Returned Error:", err);
                 alert("Failed to update return status. Check your connection.");
@@ -1167,7 +1299,15 @@
         // Sick Leave return confirmation (clears sick leave fields WITHOUT resetting lastReturnedDate)
         window.confirmSickReturned = async function(id) {
             const person = personnelData.find(item => item.id === id);
+            const refDate = getActiveRefDate();
+            const todayStr = getLocalTodayStr();
             const restoredStatus = (person && person.preLeaveStatus === 'Temp Attached') ? 'Temp Attached' : 'On Board';
+            const dateWarn = refDate !== todayStr ? `\n\nNote: Reference Date is ${refDate} (Today is ${todayStr}).` : '';
+
+            if (person && !confirm(`Confirm ${person.rank} ${person.fullName} reported back from Sick Leave to ${restoredStatus}?${dateWarn}`)) {
+                return;
+            }
+
             try {
                 await updateDoc(doc(db, "hardline_personnel", id), {
                     status: restoredStatus,
@@ -1194,7 +1334,7 @@
             document.getElementById('docId').value = '';
             document.getElementById('preLeaveStatusInput').value = '';
             document.getElementById('modalTitle').innerText = 'Add Personnel Record';
-            toggleFormFields();
+            toggleFormFields(false);
             document.getElementById('personModal').classList.remove('hidden');
         };
 
@@ -1202,7 +1342,7 @@
             document.getElementById('personModal').classList.add('hidden');
         };
 
-        window.toggleFormFields = function() {
+        window.toggleFormFields = function(fromUserChange = false) {
             const status = document.getElementById('status').value;
             const isNormalLeave = status === 'On Leave';
             const isSickLeave = status === 'Sick Leave';
@@ -1218,20 +1358,29 @@
             grid.classList.toggle('grid-cols-2', isSickLeave);
 
             document.getElementById('attachFields').classList.toggle('hidden', status !== 'Temp Attached');
-            // Show lastReturnedDate for On Board, Temp Attached, and Sick Leave (so previous Normal Leave date stays visible)
             document.getElementById('onBoardFields').classList.toggle('hidden', isNormalLeave);
 
             document.getElementById('leaveStartDate').required = isAnyLeave;
             document.getElementById('leaveDaysInput').required = isAnyLeave;
 
-            if (isSickLeave) autoCalcEditLeaveDates();
+            if (isSickLeave || (isNormalLeave && fromUserChange)) {
+                autoCalcEditLeaveDates();
+            }
         };
 
         document.getElementById('personForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             const docId = document.getElementById('docId').value;
             const officialNo = document.getElementById('officialNo').value.trim().toUpperCase();
+            const fullName = document.getElementById('fullName').value.trim().toUpperCase();
+            const rankVal = document.getElementById('rank').value.trim().toUpperCase();
             const status = document.getElementById('status').value;
+
+            if (!officialNo || !fullName || !rankVal) {
+                alert("Please fill in Official Number, Rank/Rate, and Name with Initials.");
+                return;
+            }
+
             const isNormalLeave = status === 'On Leave';
             const isSickLeave = status === 'Sick Leave';
             const isAnyLeave = isNormalLeave || isSickLeave;
@@ -1251,24 +1400,39 @@
             if (isNormalLeave && leaveStart && !isNaN(leaveDaysNum) && leaveDaysNum >= 1) {
                 if (!travelHome) travelHome = addDaysToDateStr(leaveStart, -1);
                 if (!travelShip) travelShip = addDaysToDateStr(leaveStart, leaveDaysNum);
+                if (travelHome > leaveStart || travelShip < leaveStart) {
+                    alert("Travel to Home must be on or before Leave Start, and Travel to Ship must be on or after Leave Start.");
+                    return;
+                }
             }
 
-            const preLeaveStatus = document.getElementById('preLeaveStatusInput').value;
+            let lastReturnedVal = document.getElementById('lastReturnedDate').value;
+            if (docId && isSickLeave) {
+                const existingPerson = personnelData.find(item => item.id === docId);
+                if (existingPerson && existingPerson.status === 'On Leave') {
+                    const prevLeaveEnd = getLeaveEndDate(existingPerson);
+                    if (prevLeaveEnd && leaveStart > prevLeaveEnd && lastReturnedVal === (existingPerson.lastReturnedDate || '')) {
+                        lastReturnedVal = prevLeaveEnd;
+                    }
+                }
+            }
+
+            const preLeaveStatus = document.getElementById('preLeaveStatusInput').value || "On Board";
             const keepAttachInfo = status === 'Temp Attached' || (isAnyLeave && preLeaveStatus === 'Temp Attached');
 
             const data = {
                 officialNo,
-                rank: document.getElementById('rank').value.trim().toUpperCase(),
-                fullName: document.getElementById('fullName').value.trim().toUpperCase(),
+                rank: rankVal,
+                fullName,
                 status,
                 travelHomeDate: isNormalLeave ? travelHome : "",
                 leaveStartDate: isAnyLeave ? leaveStart : "",
                 leaveDays: (isAnyLeave && !isNaN(leaveDaysNum) && leaveDaysNum >= 1) ? leaveDaysNum : "",
                 travelingDate: isNormalLeave ? travelShip : "",
-                preLeaveStatus: isAnyLeave ? (preLeaveStatus || "On Board") : "",
+                preLeaveStatus: isAnyLeave ? preLeaveStatus : "",
                 attachedBase: keepAttachInfo ? document.getElementById('attachedBase').value.trim().toUpperCase() : "",
                 attachDate: keepAttachInfo ? document.getElementById('attachDate').value : "",
-                lastReturnedDate: document.getElementById('lastReturnedDate').value
+                lastReturnedDate: lastReturnedVal
             };
 
             const btn = document.getElementById('savePersonBtn');
@@ -1305,8 +1469,18 @@
                 rankSelect.appendChild(customOpt);
             }
 
+            // Accurately capture base status so switching Temp Attached -> Leave preserves attachment details
+            let basePreLeave = 'On Board';
+            if (isAutoReturned) {
+                basePreLeave = effStatus === 'Temp Attached' ? 'Temp Attached' : 'On Board';
+            } else if (p.status === 'On Leave' || p.status === 'Sick Leave') {
+                basePreLeave = p.preLeaveStatus === 'Temp Attached' ? 'Temp Attached' : 'On Board';
+            } else if (p.status === 'Temp Attached') {
+                basePreLeave = 'Temp Attached';
+            }
+
             document.getElementById('docId').value = p.id;
-            document.getElementById('preLeaveStatusInput').value = isAutoReturned ? '' : (p.preLeaveStatus || '');
+            document.getElementById('preLeaveStatusInput').value = basePreLeave;
             document.getElementById('officialNo').value = (p.officialNo || '').toUpperCase();
             rankSelect.value = rankVal;
             document.getElementById('fullName').value = (p.fullName || '').toUpperCase();
@@ -1319,7 +1493,7 @@
             document.getElementById('attachDate').value = p.attachDate || '';
             document.getElementById('lastReturnedDate').value = isAutoReturned ? effLastReturned : (p.lastReturnedDate || '');
             document.getElementById('modalTitle').innerText = 'Edit Personnel Record';
-            toggleFormFields();
+            toggleFormFields(false);
             document.getElementById('personModal').classList.remove('hidden');
         };
 
