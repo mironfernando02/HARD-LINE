@@ -1,16 +1,11 @@
 import {
-    db,
     auth,
-    personnelCol,
-    addDoc,
-    updateDoc,
-    deleteDoc,
-    doc,
-    onSnapshot,
     signInWithEmailAndPassword,
     signOut,
     onAuthStateChanged
 } from "./firebase.js";
+
+const DRIVE_API_URL = "https://script.google.com/macros/s/AKfycbzaJwkzIznlfTanImn11sT8ylUTwzI4ZICVKfiGeQGOXBpI0HlPH-alnKQV__JUPydtbg/exec";
 
 const RANK_SENIORITY = [
     "ADM", "VADM", "RADM", "CMDE", "CAPT", "CDR", "LCDR", "LT", "SLT", "ASLT", "MID", "OCDT", "OC",
@@ -34,6 +29,9 @@ const dom = {
 
     addLeaveBtn: document.getElementById("addLeaveBtn"),
     addPersonnelBtn: document.getElementById("addPersonnelBtn"),
+    syncDriveBtn: document.getElementById("syncDriveBtn"),
+    importCsvBtn: document.getElementById("importCsvBtn"),
+    csvFileInput: document.getElementById("csvFileInput"),
     exportCsvBtn: document.getElementById("exportCsvBtn"),
     printPdfBtn: document.getElementById("printPdfBtn"),
     logoutBtn: document.getElementById("logoutBtn"),
@@ -135,8 +133,77 @@ const dom = {
 let personnelData = [];
 let enrichedCache = [];
 let currentDayCategoryFilter = "ALL";
-let unsubscribeSnapshot = null;
+let autoRefreshTimer = null;
+let isSyncing = false;
 let isExtendSickMode = false;
+
+// =========================================
+// Google Drive Apps Script API Client
+// =========================================
+function setSyncUI(syncing) {
+    isSyncing = syncing;
+    if (dom.syncDriveBtn) {
+        dom.syncDriveBtn.disabled = syncing;
+        dom.syncDriveBtn.style.opacity = syncing ? "0.6" : "1";
+    }
+}
+
+async function callDriveApi(payload, { silent = false } = {}) {
+    if (!auth.currentUser) throw new Error("User not signed in.");
+
+    setSyncUI(true);
+    try {
+        const token = await auth.currentUser.getIdToken();
+        const resp = await fetch(DRIVE_API_URL, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({ ...payload, token })
+        });
+        const result = await resp.json();
+        if (!result.ok) {
+            throw new Error(result.error || "Google Drive API Error");
+        }
+        if (Array.isArray(result.records)) {
+            personnelData = sortPersonnelList(result.records);
+            recomputeAndRender();
+        }
+        return result;
+    } catch (err) {
+        console.error("Drive API Error:", err);
+        if (!silent) {
+            throw err;
+        }
+        return null;
+    } finally {
+        setSyncUI(false);
+    }
+}
+
+async function syncFromDrive({ silent = false } = {}) {
+    if (isSyncing && silent) return;
+    try {
+        await callDriveApi({ action: "list" }, { silent });
+    } catch (err) {
+        dom.personnelTableBody.innerHTML = `<tr><td colspan="8" class="empty-row t-rose">Google Drive sync error: ${escapeHtml(err.message)}</td></tr>`;
+    }
+}
+
+function startAutoSync() {
+    stopAutoSync();
+    syncFromDrive();
+    autoRefreshTimer = setInterval(() => {
+        if (document.visibilityState === "visible" && auth.currentUser) {
+            syncFromDrive({ silent: true });
+        }
+    }, 60000);
+}
+
+function stopAutoSync() {
+    if (autoRefreshTimer) {
+        clearInterval(autoRefreshTimer);
+        autoRefreshTimer = null;
+    }
+}
 
 // =========================================
 // Helper Functions
@@ -255,20 +322,6 @@ function getStoredDeduction(p) {
 // =========================================
 // Unified Leave State Engine
 // =========================================
-// Normal Leave:
-//   refDate < travelHome         -> preLeaveStatus (Scheduled Normal Leave)
-//   travelHome <= ref <= ship    -> On Leave
-//   refDate > travelShip         -> preLeaveStatus (Auto-returned; lastReturned = leaveEnd; weekendDeduction = 0)
-// Sick Leave (No Travel Days):
-//   refDate < leaveStartDate     -> preLeaveStatus (Scheduled Sick Leave)
-//   leaveStart <= ref <= end     -> Sick Leave
-//   refDate > leaveEnd           -> preLeaveStatus (Auto-returned; lastReturned & deduction preserved)
-//   refDate === sickReturnDate   -> isSickReportToday = true
-// Weekend Leave (Depart prev day 1630 -> Report day after end 0730):
-//   refDate < leaveStartDate     -> preLeaveStatus (On Board on Friday until 1630; Scheduled Weekend Leave)
-//   leaveStart <= ref <= end     -> Weekend Leave (e.g. Sat-Sun)
-//   refDate > leaveEnd           -> preLeaveStatus (Auto-returned; lastReturned preserved; if leaveDays >= 3 adds +1 deduction)
-//   refDate === weekendReturn    -> isWeekendReportToday = true (Report by 0730 alert)
 function getEffectiveState(p, refDate) {
     let effStatus = p.status || "On Board";
     let effLastReturned = p.lastReturnedDate || "";
@@ -360,7 +413,6 @@ function updateFilterUI() {
     });
 }
 
-// Pass 1: Recomputes states, KPIs, Category Counts & Alert Banner (only runs when data or Reference Date changes)
 function recomputeAndRender() {
     const refDate = getActiveRefDate();
     dom.printRefDate.textContent = refDate;
@@ -461,7 +513,6 @@ function recomputeAndRender() {
         currentDayCategoryFilter = "ALL";
     }
 
-    // Update KPI Cards
     const totalOnLeave = normalLeaveCount + sickLeaveCount + weekendLeaveCount;
     dom.statTotal.textContent = total;
     dom.statOnBoard.textContent = onBoardCount;
@@ -476,7 +527,6 @@ function recomputeAndRender() {
     dom.statSickReportCount.textContent = sickReportTodayCount;
     dom.statWeekendReportCount.textContent = weekendReportTodayCount;
 
-    // Update Category Counts
     dom.cat0_10.textContent = cats["0-10"];
     dom.cat11_20.textContent = cats["11-20"];
     dom.cat21_30.textContent = cats["21-30"];
@@ -485,7 +535,6 @@ function recomputeAndRender() {
     dom.catMissing.textContent = cats["MISSING"];
     dom.missingDateBtn.classList.toggle("hidden", cats["MISSING"] === 0);
 
-    // Update Returning / Reporting Today Alert Banner
     if (returningTodayList.length > 0) {
         dom.travelAlertSection.classList.remove("hidden");
         dom.travelingList.innerHTML = returningTodayList.map(item => {
@@ -545,7 +594,6 @@ function recomputeAndRender() {
     renderTableRows();
 }
 
-// Pass 2: Fast Table-Only Rendering (runs instantaneously on search / status / category filter)
 function renderTableRows() {
     const refDate = getActiveRefDate();
     const searchQuery = dom.searchInput.value.trim().toUpperCase();
@@ -912,7 +960,6 @@ async function handleLeaveFormSubmit(e) {
                 updatePayload.preLeaveStatus = "On Board";
             }
 
-            // Preserve completed Normal Leave end date / commit pending 3+ day Weekend deduction
             if (todayState.isAutoReturned) {
                 if (todayState.effLastReturned) {
                     updatePayload.lastReturnedDate = todayState.effLastReturned;
@@ -920,7 +967,6 @@ async function handleLeaveFormSubmit(e) {
                 updatePayload.weekendDeductionDays = todayState.effDeduction;
             } else if (person.status === "On Leave") {
                 const prevLeaveEnd = getLeaveEndDate(person);
-                // Only commit previous Normal Leave if it actually ended before today (not a future scheduled leave)
                 if (prevLeaveEnd && prevLeaveEnd < todayStr && startStr > prevLeaveEnd) {
                     updatePayload.lastReturnedDate = prevLeaveEnd;
                     updatePayload.weekendDeductionDays = 0;
@@ -928,11 +974,11 @@ async function handleLeaveFormSubmit(e) {
             }
         }
 
-        await updateDoc(doc(db, "hardline_personnel", personId), updatePayload);
+        await callDriveApi({ action: "update", id: personId, data: updatePayload });
         closeAddLeaveModal();
     } catch (err) {
         console.error("Save Leave Error:", err);
-        alert("Failed to save leave record. Check your connection or permissions.");
+        alert("Failed to save leave record: " + err.message);
     } finally {
         dom.saveLeaveBtn.disabled = false;
         dom.saveLeaveBtn.textContent = "Confirm & Save Leave";
@@ -1158,12 +1204,12 @@ async function handlePersonFormSubmit(e) {
     dom.savePersonBtn.textContent = "Saving...";
 
     try {
-        if (docId) await updateDoc(doc(db, "hardline_personnel", docId), data);
-        else await addDoc(personnelCol, data);
+        if (docId) await callDriveApi({ action: "update", id: docId, data });
+        else await callDriveApi({ action: "add", data });
         closeModal();
     } catch (err) {
         console.error("Save Record Error:", err);
-        alert("Failed to save personnel record. Check your connection or permissions.");
+        alert("Failed to save personnel record: " + err.message);
     } finally {
         dom.savePersonBtn.disabled = false;
         dom.savePersonBtn.textContent = "Save Record";
@@ -1200,10 +1246,10 @@ async function markReturned(id, leaveEndDate) {
     }
 
     try {
-        await updateDoc(doc(db, "hardline_personnel", id), payload);
+        await callDriveApi({ action: "update", id, data: payload });
     } catch (err) {
         console.error("Mark Returned Error:", err);
-        alert("Failed to update return status. Check your connection.");
+        alert("Failed to update return status: " + err.message);
     }
 }
 
@@ -1219,17 +1265,21 @@ async function confirmSickReturned(id) {
     }
 
     try {
-        await updateDoc(doc(db, "hardline_personnel", id), {
-            status: restoredStatus,
-            travelHomeDate: "",
-            leaveStartDate: "",
-            leaveDays: "",
-            travelingDate: "",
-            preLeaveStatus: ""
+        await callDriveApi({
+            action: "update",
+            id,
+            data: {
+                status: restoredStatus,
+                travelHomeDate: "",
+                leaveStartDate: "",
+                leaveDays: "",
+                travelingDate: "",
+                preLeaveStatus: ""
+            }
         });
     } catch (err) {
         console.error("Confirm Sick Return Error:", err);
-        alert("Failed to confirm sick leave return. Check your connection.");
+        alert("Failed to confirm sick leave return: " + err.message);
     }
 }
 
@@ -1251,34 +1301,127 @@ async function confirmWeekendReturned(id) {
     }
 
     try {
-        await updateDoc(doc(db, "hardline_personnel", id), {
-            status: restoredStatus,
-            weekendDeductionDays: newTotalDeduct,
-            travelHomeDate: "",
-            leaveStartDate: "",
-            leaveDays: "",
-            travelingDate: "",
-            preLeaveStatus: ""
+        await callDriveApi({
+            action: "update",
+            id,
+            data: {
+                status: restoredStatus,
+                weekendDeductionDays: newTotalDeduct,
+                travelHomeDate: "",
+                leaveStartDate: "",
+                leaveDays: "",
+                travelingDate: "",
+                preLeaveStatus: ""
+            }
         });
     } catch (err) {
         console.error("Confirm Weekend Return Error:", err);
-        alert("Failed to confirm weekend leave return. Check your connection.");
+        alert("Failed to confirm weekend leave return: " + err.message);
     }
 }
 
 async function deletePerson(id) {
     if (!confirm("Are you sure you want to delete this record?")) return;
     try {
-        await deleteDoc(doc(db, "hardline_personnel", id));
+        await callDriveApi({ action: "delete", id });
     } catch (err) {
         console.error("Delete Record Error:", err);
-        alert("Failed to delete record. Check your connection or permissions.");
+        alert("Failed to delete record: " + err.message);
     }
 }
 
 // =========================================
-// CSV Export
+// CSV Import & Export
 // =========================================
+function parseCSVLine(line) {
+    const out = [];
+    let cur = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+        else if (ch === '"') { inQuotes = !inQuotes; }
+        else if (ch === "," && !inQuotes) { out.push(cur.trim()); cur = ""; }
+        else { cur += ch; }
+    }
+    out.push(cur.trim());
+    return out;
+}
+
+async function handleCSVImport(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    try {
+        const text = await file.text();
+        const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(l => l.trim());
+        if (lines.length < 2) {
+            alert("CSV file is empty.");
+            return;
+        }
+
+        const records = [];
+        for (let i = 1; i < lines.length; i++) {
+            const cols = parseCSVLine(lines[i]);
+            if (cols.length < 4 || !cols[0]) continue;
+
+            const rawStatus = (cols[3] || "").toUpperCase();
+            let status = "On Board";
+            if (rawStatus.includes("SICK")) status = "Sick Leave";
+            else if (rawStatus.includes("WEEKEND")) status = "Weekend Leave";
+            else if (rawStatus.includes("LEAVE")) status = "On Leave";
+            else if (rawStatus.includes("ATTACH")) status = "Temp Attached";
+
+            const isNormal = status === "On Leave";
+            const isAnyLeave = isLeaveStatus(status);
+            const leaveStart = cols[5] || "";
+            const leaveDaysNum = parseInt(cols[6], 10);
+            const rawTravelCol = (cols[7] || "").split(" ")[0] || "";
+            const travelHome = isNormal && leaveStart ? addDaysToDateStr(leaveStart, -1) : "";
+            const travelShip = isNormal
+                ? (rawTravelCol || (leaveStart && !isNaN(leaveDaysNum) ? addDaysToDateStr(leaveStart, leaveDaysNum) : ""))
+                : "";
+
+            const rawDeduct = cols[11] ? Math.abs(parseInt(cols[11], 10)) : 0;
+            const weekendDeductionDays = !isNaN(rawDeduct) && rawDeduct > 0 ? rawDeduct : 0;
+
+            records.push({
+                officialNo: cols[0].toUpperCase(),
+                rank: (cols[1] || "").toUpperCase(),
+                fullName: (cols[2] || "").toUpperCase(),
+                status,
+                lastReturnedDate: (status === "On Board" || status === "Temp Attached") ? (cols[4] || "") : "",
+                leaveStartDate: isAnyLeave ? leaveStart : "",
+                leaveDays: (isAnyLeave && !isNaN(leaveDaysNum) && leaveDaysNum >= 1) ? leaveDaysNum : "",
+                travelHomeDate: travelHome,
+                travelingDate: travelShip,
+                attachedBase: status === "Temp Attached" ? (cols[8] || "").toUpperCase() : "",
+                attachDate: status === "Temp Attached" ? (cols[9] || "") : "",
+                weekendDeductionDays,
+                preLeaveStatus: isAnyLeave ? "On Board" : ""
+            });
+        }
+
+        if (records.length === 0) {
+            alert("No valid personnel rows found in CSV.");
+            return;
+        }
+        if (!confirm(`Import ${records.length} personnel records into Google Drive?\n(Existing Official Numbers will be skipped.)`)) {
+            return;
+        }
+
+        const res = await callDriveApi({ action: "bulkImport", records });
+        if (res) {
+            alert(`Import complete! Added ${res.added} new records to Google Drive.`);
+        }
+    } catch (err) {
+        console.error("CSV Import Error:", err);
+        alert("CSV Import failed: " + err.message);
+    } finally {
+        event.target.value = "";
+    }
+}
+
 function exportToCSV() {
     const refDate = getActiveRefDate();
     const headers = [
@@ -1357,38 +1500,16 @@ function exportToCSV() {
 }
 
 // =========================================
-// Auth & Firestore Realtime Sync
+// Auth & Google Drive Sync Lifecycle
 // =========================================
-function startRealtimeSync() {
-    if (unsubscribeSnapshot) {
-        unsubscribeSnapshot();
-        unsubscribeSnapshot = null;
-    }
-    unsubscribeSnapshot = onSnapshot(
-        personnelCol,
-        (snapshot) => {
-            const rawData = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-            personnelData = sortPersonnelList(rawData);
-            recomputeAndRender();
-        },
-        (error) => {
-            console.error("Firestore Error:", error);
-            dom.personnelTableBody.innerHTML = `<tr><td colspan="8" class="empty-row t-rose">Database error. Check Firestore Rules or network connection.</td></tr>`;
-        }
-    );
-}
-
 onAuthStateChanged(auth, (user) => {
     dom.authLoader.classList.add("hidden");
     if (user) {
         dom.loginScreen.classList.add("hidden");
         dom.appContainer.classList.remove("hidden");
-        startRealtimeSync();
+        startAutoSync();
     } else {
-        if (unsubscribeSnapshot) {
-            unsubscribeSnapshot();
-            unsubscribeSnapshot = null;
-        }
+        stopAutoSync();
         personnelData = [];
         enrichedCache = [];
         currentDayCategoryFilter = "ALL";
@@ -1440,6 +1561,13 @@ dom.referenceDate.addEventListener("change", () => {
 
 dom.addLeaveBtn.addEventListener("click", openAddLeaveModal);
 dom.addPersonnelBtn.addEventListener("click", openModal);
+if (dom.syncDriveBtn) {
+    dom.syncDriveBtn.addEventListener("click", () => syncFromDrive());
+}
+if (dom.importCsvBtn && dom.csvFileInput) {
+    dom.importCsvBtn.addEventListener("click", () => dom.csvFileInput.click());
+    dom.csvFileInput.addEventListener("change", handleCSVImport);
+}
 dom.exportCsvBtn.addEventListener("click", exportToCSV);
 dom.printPdfBtn.addEventListener("click", () => window.print());
 dom.logoutBtn.addEventListener("click", async () => {
