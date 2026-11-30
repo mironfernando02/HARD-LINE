@@ -1,17 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
-    initializeFirestore,
-    getFirestore,
-    persistentLocalCache,
-    persistentMultipleTabManager,
-    collection,
-    addDoc,
-    updateDoc,
-    deleteDoc,
-    doc,
-    onSnapshot
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import {
     getAuth,
     signInWithEmailAndPassword,
     signOut,
@@ -28,32 +16,6 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
-
-let db;
-try {
-    db = initializeFirestore(app, {
-        localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager()
-        })
-    });
-} catch (err) {
-    // Fallback if browser blocks IndexedDB (e.g. Private/Incognito mode)
-    db = getFirestore(app);
-}
-
 const auth = getAuth(app);
-const personnelCol = collection(db, "hardline_personnel");
 
-export {
-    db,
-    auth,
-    personnelCol,
-    addDoc,
-    updateDoc,
-    deleteDoc,
-    doc,
-    onSnapshot,
-    signInWithEmailAndPassword,
-    signOut,
-    onAuthStateChanged
-};
+export { auth, signInWithEmailAndPassword, signOut, onAuthStateChanged };
