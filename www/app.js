@@ -130,18 +130,19 @@ const dom = {
 };
 
 // App State
+// App State
 let personnelData = [];
 let enrichedCache = [];
 let currentDayCategoryFilter = "ALL";
+let currentDbVersion = null;
 let autoRefreshTimer = null;
-let isSyncing = false;
+let isRequestInFlight = false;
 let isExtendSickMode = false;
 
 // =========================================
-// Google Drive Apps Script API Client
+// Google Drive Apps Script API Client (Smart Version Check)
 // =========================================
 function setSyncUI(syncing) {
-    isSyncing = syncing;
     if (dom.syncDriveBtn) {
         dom.syncDriveBtn.disabled = syncing;
         dom.syncDriveBtn.style.opacity = syncing ? "0.6" : "1";
@@ -151,7 +152,9 @@ function setSyncUI(syncing) {
 async function callDriveApi(payload, { silent = false } = {}) {
     if (!auth.currentUser) throw new Error("User not signed in.");
 
-    setSyncUI(true);
+    isRequestInFlight = true;
+    if (!silent) setSyncUI(true);
+
     try {
         const token = await auth.currentUser.getIdToken();
         const resp = await fetch(DRIVE_API_URL, {
@@ -163,7 +166,10 @@ async function callDriveApi(payload, { silent = false } = {}) {
         if (!result.ok) {
             throw new Error(result.error || "Google Drive API Error");
         }
-        if (Array.isArray(result.records)) {
+        if (result.version) {
+            currentDbVersion = result.version;
+        }
+        if (result.changed !== false && Array.isArray(result.records)) {
             personnelData = sortPersonnelList(result.records);
             recomputeAndRender();
         }
@@ -175,30 +181,43 @@ async function callDriveApi(payload, { silent = false } = {}) {
         }
         return null;
     } finally {
-        setSyncUI(false);
+        isRequestInFlight = false;
+        if (!silent) setSyncUI(false);
     }
 }
 
-async function syncFromDrive({ silent = false } = {}) {
-    if (isSyncing && silent) return;
+async function syncFromDrive({ silent = false, force = false } = {}) {
+    if (isRequestInFlight && silent) return;
+    const payload = { action: "list" };
+    if (!force && currentDbVersion) {
+        payload.clientVersion = currentDbVersion;
+    }
     try {
-        await callDriveApi({ action: "list" }, { silent });
+        await callDriveApi(payload, { silent });
     } catch (err) {
         dom.personnelTableBody.innerHTML = `<tr><td colspan="8" class="empty-row t-rose">Google Drive sync error: ${escapeHtml(err.message)}</td></tr>`;
     }
 }
 
+function handleVisibilitySync() {
+    if (document.visibilityState === "visible" && auth.currentUser) {
+        syncFromDrive({ silent: true });
+    }
+}
+
 function startAutoSync() {
     stopAutoSync();
-    syncFromDrive();
+    syncFromDrive({ force: true });
+    document.addEventListener("visibilitychange", handleVisibilitySync);
     autoRefreshTimer = setInterval(() => {
         if (document.visibilityState === "visible" && auth.currentUser) {
             syncFromDrive({ silent: true });
         }
-    }, 60000);
+    }, 10000); // Smart version check every 10 seconds (only downloads if changed)
 }
 
 function stopAutoSync() {
+    document.removeEventListener("visibilitychange", handleVisibilitySync);
     if (autoRefreshTimer) {
         clearInterval(autoRefreshTimer);
         autoRefreshTimer = null;
