@@ -1530,6 +1530,7 @@ onAuthStateChanged(auth, (user) => {
     } else {
         stopAutoSync();
         personnelData = [];
+        currentDbVersion = null;
         enrichedCache = [];
         currentDayCategoryFilter = "ALL";
         isExtendSickMode = false;
@@ -1581,7 +1582,8 @@ dom.referenceDate.addEventListener("change", () => {
 dom.addLeaveBtn.addEventListener("click", openAddLeaveModal);
 dom.addPersonnelBtn.addEventListener("click", openModal);
 if (dom.syncDriveBtn) {
-    dom.syncDriveBtn.addEventListener("click", () => syncFromDrive());
+    dom.syncDriveBtn.addEventListener("click", () => syncFromDrive({ force: true }));
+}
 }
 if (dom.importCsvBtn && dom.csvFileInput) {
     dom.importCsvBtn.addEventListener("click", () => dom.csvFileInput.click());
