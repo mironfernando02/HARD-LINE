@@ -130,13 +130,14 @@ const dom = {
 };
 
 // App State
-// App State
 let personnelData = [];
 let enrichedCache = [];
 let currentDayCategoryFilter = "ALL";
 let currentDbVersion = null;
 let autoRefreshTimer = null;
-let isRequestInFlight = false;
+let activeRequests = 0;
+let latestRequestSeq = 0;
+let latestWriteSeq = 0;
 let isExtendSickMode = false;
 
 // =========================================
@@ -152,7 +153,11 @@ function setSyncUI(syncing) {
 async function callDriveApi(payload, { silent = false } = {}) {
     if (!auth.currentUser) throw new Error("User not signed in.");
 
-    isRequestInFlight = true;
+    const seq = ++latestRequestSeq;
+    const isWrite = payload.action !== "list";
+    if (isWrite) latestWriteSeq = seq;
+
+    activeRequests++;
     if (!silent) setSyncUI(true);
 
     try {
@@ -166,6 +171,12 @@ async function callDriveApi(payload, { silent = false } = {}) {
         if (!result.ok) {
             throw new Error(result.error || "Google Drive API Error");
         }
+
+        // Ignore stale background list response if a newer write already started
+        if (!isWrite && seq < latestWriteSeq) {
+            return result;
+        }
+
         if (result.version) {
             currentDbVersion = result.version;
         }
@@ -181,13 +192,13 @@ async function callDriveApi(payload, { silent = false } = {}) {
         }
         return null;
     } finally {
-        isRequestInFlight = false;
-        if (!silent) setSyncUI(false);
+        activeRequests = Math.max(0, activeRequests - 1);
+        if (!silent && activeRequests === 0) setSyncUI(false);
     }
 }
 
 async function syncFromDrive({ silent = false, force = false } = {}) {
-    if (isRequestInFlight && silent) return;
+    if (activeRequests > 0 && silent) return;
     const payload = { action: "list" };
     if (!force && currentDbVersion) {
         payload.clientVersion = currentDbVersion;
@@ -213,7 +224,7 @@ function startAutoSync() {
         if (document.visibilityState === "visible" && auth.currentUser) {
             syncFromDrive({ silent: true });
         }
-    }, 10000); // Smart version check every 10 seconds (only downloads if changed)
+    }, 10000);
 }
 
 function stopAutoSync() {
@@ -1530,9 +1541,9 @@ onAuthStateChanged(auth, (user) => {
     } else {
         stopAutoSync();
         personnelData = [];
-        currentDbVersion = null;
         enrichedCache = [];
         currentDayCategoryFilter = "ALL";
+        currentDbVersion = null;
         isExtendSickMode = false;
 
         dom.loginForm.reset();
@@ -1583,7 +1594,6 @@ dom.addLeaveBtn.addEventListener("click", openAddLeaveModal);
 dom.addPersonnelBtn.addEventListener("click", openModal);
 if (dom.syncDriveBtn) {
     dom.syncDriveBtn.addEventListener("click", () => syncFromDrive({ force: true }));
-}
 }
 if (dom.importCsvBtn && dom.csvFileInput) {
     dom.importCsvBtn.addEventListener("click", () => dom.csvFileInput.click());
