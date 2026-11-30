@@ -10,6 +10,16 @@
 
     <!-- Lightweight Inline SVG Icon Sprite (Zero External Font CDN) -->
     <svg class="hidden" aria-hidden="true">
+        <symbol id="icon-sync" viewBox="0 0 24 24">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <polyline points="1 20 1 14 7 14"></polyline>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+        </symbol>
+        <symbol id="icon-upload" viewBox="0 0 24 24">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+        </symbol>
         <symbol id="icon-anchor" viewBox="0 0 24 24">
             <circle cx="12" cy="5" r="3"></circle>
             <line x1="12" y1="22" x2="12" y2="8"></line>
@@ -177,6 +187,14 @@
                     <button type="button" id="addPersonnelBtn" class="btn btn-primary">
                         <svg class="svg-icon svg-sm"><use href="#icon-user-plus"></use></svg> Add Personnel
                     </button>
+                    <button type="button" id="syncDriveBtn" class="btn btn-secondary" title="Sync from Google Drive" aria-label="Sync">
+                        <svg class="svg-icon svg-sm"><use href="#icon-sync"></use></svg>
+                    </button>
+                    <button type="button" id="importCsvBtn" class="btn btn-secondary" title="Import CSV Backup">
+                        <svg class="svg-icon svg-sm"><use href="#icon-upload"></use></svg> Import
+                    </button>
+                    <input type="file" id="csvFileInput" accept=".csv" class="hidden">
+                    
                     <button type="button" id="exportCsvBtn" class="btn btn-success" title="Export Excel/CSV">
                         <svg class="svg-icon svg-sm"><use href="#icon-csv"></use></svg> CSV
                     </button>
