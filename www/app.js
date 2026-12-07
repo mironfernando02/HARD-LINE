@@ -6,6 +6,7 @@ import {
 } from "./firebase.js";
 
 const DRIVE_API_URL = "https://script.google.com/macros/s/AKfycbzaJwkzIznlfTanImn11sT8ylUTwzI4ZICVKfiGeQGOXBpI0HlPH-alnKQV__JUPydtbg/exec";
+const LOCAL_CACHE_KEY = "slns_ranarisi_hardline_cache_v1";
 
 const RANK_SENIORITY = [
     "ADM", "VADM", "RADM", "CMDE", "CAPT", "CDR", "LCDR", "LT", "SLT", "ASLT", "MID", "OCDT", "OC",
@@ -141,15 +142,43 @@ let latestWriteSeq = 0;
 let isExtendSickMode = false;
 
 // =========================================
-// Google Drive Apps Script API Client (Smart Version Check)
+// Local Cache & Sync UI Helpers
 // =========================================
-function setSyncUI(syncing) {
-    if (dom.syncDriveBtn) {
-        dom.syncDriveBtn.disabled = syncing;
-        dom.syncDriveBtn.style.opacity = syncing ? "0.6" : "1";
+function saveLocalCache(records, version) {
+    try {
+        localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify({ records, version }));
+    } catch (_) {}
+}
+
+function loadLocalCache() {
+    try {
+        const raw = localStorage.getItem(LOCAL_CACHE_KEY);
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed.records) && parsed.records.length > 0) {
+            personnelData = sortPersonnelList(parsed.records);
+            currentDbVersion = parsed.version || null;
+            recomputeAndRender();
+            return true;
+        }
+    } catch (_) {}
+    return false;
+}
+
+function setSyncUI(syncing, statusNote = "") {
+    if (!dom.syncDriveBtn) return;
+    dom.syncDriveBtn.disabled = syncing;
+    dom.syncDriveBtn.classList.toggle("is-syncing", syncing);
+    if (syncing) {
+        dom.syncDriveBtn.title = "Syncing with SLNS_RANARISI_HARDLINE_DB.json...";
+    } else if (statusNote) {
+        dom.syncDriveBtn.title = statusNote;
     }
 }
 
+// =========================================
+// Google Drive Apps Script API Client (Smart Version Check)
+// =========================================
 async function callDriveApi(payload, { silent = false } = {}) {
     if (!auth.currentUser) throw new Error("User not signed in.");
 
@@ -182,18 +211,26 @@ async function callDriveApi(payload, { silent = false } = {}) {
         }
         if (result.changed !== false && Array.isArray(result.records)) {
             personnelData = sortPersonnelList(result.records);
+            saveLocalCache(personnelData, currentDbVersion);
             recomputeAndRender();
         }
+
+        const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+        setSyncUI(false, `Synced with SLNS_RANARISI_HARDLINE_DB.json at ${timeStr}`);
         return result;
     } catch (err) {
         console.error("Drive API Error:", err);
+        setSyncUI(false, `Sync failed: ${err.message}`);
         if (!silent) {
             throw err;
         }
         return null;
     } finally {
         activeRequests = Math.max(0, activeRequests - 1);
-        if (!silent && activeRequests === 0) setSyncUI(false);
+        if (!silent && activeRequests === 0) {
+            dom.syncDriveBtn?.classList.remove("is-syncing");
+            if (dom.syncDriveBtn) dom.syncDriveBtn.disabled = false;
+        }
     }
 }
 
@@ -206,7 +243,11 @@ async function syncFromDrive({ silent = false, force = false } = {}) {
     try {
         await callDriveApi(payload, { silent });
     } catch (err) {
-        dom.personnelTableBody.innerHTML = `<tr><td colspan="8" class="empty-row t-rose">Google Drive sync error: ${escapeHtml(err.message)}</td></tr>`;
+        if (personnelData.length === 0) {
+            dom.personnelTableBody.innerHTML = `<tr><td colspan="8" class="empty-row t-rose">Google Drive sync error: ${escapeHtml(err.message)}</td></tr>`;
+        } else {
+            alert("Google Drive sync failed (showing last cached data): " + err.message);
+        }
     }
 }
 
@@ -216,10 +257,18 @@ function handleVisibilitySync() {
     }
 }
 
+function handleOnlineSync() {
+    if (auth.currentUser) {
+        syncFromDrive({ silent: true });
+    }
+}
+
 function startAutoSync() {
     stopAutoSync();
-    syncFromDrive({ force: true });
+    const hasCached = loadLocalCache();
+    syncFromDrive({ silent: hasCached, force: true });
     document.addEventListener("visibilitychange", handleVisibilitySync);
+    window.addEventListener("online", handleOnlineSync);
     autoRefreshTimer = setInterval(() => {
         if (document.visibilityState === "visible" && auth.currentUser) {
             syncFromDrive({ silent: true });
@@ -229,6 +278,7 @@ function startAutoSync() {
 
 function stopAutoSync() {
     document.removeEventListener("visibilitychange", handleVisibilitySync);
+    window.removeEventListener("online", handleOnlineSync);
     if (autoRefreshTimer) {
         clearInterval(autoRefreshTimer);
         autoRefreshTimer = null;
