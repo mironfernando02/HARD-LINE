@@ -1036,3 +1036,12 @@ button:disabled {
         break-inside: avoid;
     }
 }
+/* Sync Button Spinning Animation */
+@keyframes spin360 {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+.is-syncing svg {
+    animation: spin360 1s linear infinite;
+}
