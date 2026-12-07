@@ -1411,7 +1411,7 @@ async function deletePerson(id) {
 }
 
 // =========================================
-// CSV Import & Export
+// JSON & CSV Import / Export
 // =========================================
 function parseCSVLine(line) {
     const out = [];
@@ -1434,56 +1434,77 @@ async function handleCSVImport(event) {
 
     try {
         const text = await file.text();
-        const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(l => l.trim());
-        if (lines.length < 2) {
-            alert("CSV file is empty.");
-            return;
-        }
+        let records = [];
 
-        const records = [];
-        for (let i = 1; i < lines.length; i++) {
-            const cols = parseCSVLine(lines[i]);
-            if (cols.length < 4 || !cols[0]) continue;
+        if (file.name.toLowerCase().endsWith(".json")) {
+            const parsed = JSON.parse(text);
+            const rawList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.records) ? parsed.records : []);
+            records = rawList.map(r => ({
+                officialNo: (r.officialNo || "").trim().toUpperCase(),
+                rank: (r.rank || "").trim().toUpperCase(),
+                fullName: (r.fullName || "").trim().toUpperCase(),
+                status: r.status || "On Board",
+                lastReturnedDate: r.lastReturnedDate || "",
+                leaveStartDate: r.leaveStartDate || "",
+                leaveDays: r.leaveDays || "",
+                travelHomeDate: r.travelHomeDate || "",
+                travelingDate: r.travelingDate || "",
+                attachedBase: (r.attachedBase || "").trim().toUpperCase(),
+                attachDate: r.attachDate || "",
+                weekendDeductionDays: parseInt(r.weekendDeductionDays, 10) || 0,
+                preLeaveStatus: r.preLeaveStatus || ""
+            })).filter(r => r.officialNo);
+        } else {
+            const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(l => l.trim());
+            if (lines.length < 2) {
+                alert("CSV file is empty.");
+                return;
+            }
 
-            const rawStatus = (cols[3] || "").toUpperCase();
-            let status = "On Board";
-            if (rawStatus.includes("SICK")) status = "Sick Leave";
-            else if (rawStatus.includes("WEEKEND")) status = "Weekend Leave";
-            else if (rawStatus.includes("LEAVE")) status = "On Leave";
-            else if (rawStatus.includes("ATTACH")) status = "Temp Attached";
+            for (let i = 1; i < lines.length; i++) {
+                const cols = parseCSVLine(lines[i]);
+                if (cols.length < 4 || !cols[0]) continue;
 
-            const isNormal = status === "On Leave";
-            const isAnyLeave = isLeaveStatus(status);
-            const leaveStart = cols[5] || "";
-            const leaveDaysNum = parseInt(cols[6], 10);
-            const rawTravelCol = (cols[7] || "").split(" ")[0] || "";
-            const travelHome = isNormal && leaveStart ? addDaysToDateStr(leaveStart, -1) : "";
-            const travelShip = isNormal
-                ? (rawTravelCol || (leaveStart && !isNaN(leaveDaysNum) ? addDaysToDateStr(leaveStart, leaveDaysNum) : ""))
-                : "";
+                const rawStatus = (cols[3] || "").toUpperCase();
+                let status = "On Board";
+                if (rawStatus.includes("SICK")) status = "Sick Leave";
+                else if (rawStatus.includes("WEEKEND")) status = "Weekend Leave";
+                else if (rawStatus.includes("LEAVE")) status = "On Leave";
+                else if (rawStatus.includes("ATTACH")) status = "Temp Attached";
 
-            const rawDeduct = cols[11] ? Math.abs(parseInt(cols[11], 10)) : 0;
-            const weekendDeductionDays = !isNaN(rawDeduct) && rawDeduct > 0 ? rawDeduct : 0;
+                const isNormal = status === "On Leave";
+                const isAnyLeave = isLeaveStatus(status);
+                const leaveStart = cols[5] || "";
+                const leaveDaysNum = parseInt(cols[6], 10);
+                const rawTravelCol = (cols[7] || "").split(" ")[0] || "";
+                const travelHome = isNormal && leaveStart ? addDaysToDateStr(leaveStart, -1) : "";
+                const travelShip = isNormal
+                    ? (rawTravelCol || (leaveStart && !isNaN(leaveDaysNum) ? addDaysToDateStr(leaveStart, leaveDaysNum) : ""))
+                    : "";
 
-            records.push({
-                officialNo: cols[0].toUpperCase(),
-                rank: (cols[1] || "").toUpperCase(),
-                fullName: (cols[2] || "").toUpperCase(),
-                status,
-                lastReturnedDate: (status === "On Board" || status === "Temp Attached") ? (cols[4] || "") : "",
-                leaveStartDate: isAnyLeave ? leaveStart : "",
-                leaveDays: (isAnyLeave && !isNaN(leaveDaysNum) && leaveDaysNum >= 1) ? leaveDaysNum : "",
-                travelHomeDate: travelHome,
-                travelingDate: travelShip,
-                attachedBase: status === "Temp Attached" ? (cols[8] || "").toUpperCase() : "",
-                attachDate: status === "Temp Attached" ? (cols[9] || "") : "",
-                weekendDeductionDays,
-                preLeaveStatus: isAnyLeave ? "On Board" : ""
-            });
+                const rawDeduct = cols[11] ? Math.abs(parseInt(cols[11], 10)) : 0;
+                const weekendDeductionDays = !isNaN(rawDeduct) && rawDeduct > 0 ? rawDeduct : 0;
+
+                records.push({
+                    officialNo: cols[0].toUpperCase(),
+                    rank: (cols[1] || "").toUpperCase(),
+                    fullName: (cols[2] || "").toUpperCase(),
+                    status,
+                    lastReturnedDate: (status === "On Board" || status === "Temp Attached") ? (cols[4] || "") : "",
+                    leaveStartDate: isAnyLeave ? leaveStart : "",
+                    leaveDays: (isAnyLeave && !isNaN(leaveDaysNum) && leaveDaysNum >= 1) ? leaveDaysNum : "",
+                    travelHomeDate: travelHome,
+                    travelingDate: travelShip,
+                    attachedBase: status === "Temp Attached" ? (cols[8] || "").toUpperCase() : "",
+                    attachDate: status === "Temp Attached" ? (cols[9] || "") : "",
+                    weekendDeductionDays,
+                    preLeaveStatus: isAnyLeave ? "On Board" : ""
+                });
+            }
         }
 
         if (records.length === 0) {
-            alert("No valid personnel rows found in CSV.");
+            alert("No valid personnel records found in file.");
             return;
         }
         if (!confirm(`Import ${records.length} personnel records into Google Drive?\n(Existing Official Numbers will be skipped.)`)) {
@@ -1495,8 +1516,8 @@ async function handleCSVImport(event) {
             alert(`Import complete! Added ${res.added} new records to Google Drive.`);
         }
     } catch (err) {
-        console.error("CSV Import Error:", err);
-        alert("CSV Import failed: " + err.message);
+        console.error("Import Error:", err);
+        alert("Import failed: " + err.message);
     } finally {
         event.target.value = "";
     }
