@@ -251,6 +251,8 @@
                         Sick: <span id="statSickLeave" class="t-cyan fw-semi">0</span>
                         <span class="kpi-sep">|</span>
                         Weekend: <span id="statWeekendLeave" class="t-orange-soft fw-semi">0</span>
+                        <span class="kpi-sep">|</span>
+                        Days: <span id="statDaysLeave" class="t-indigo-soft fw-semi">0</span>
                     </p>
                 </div>
 
@@ -283,6 +285,8 @@
                         Sick: <span id="statSickReportCount" class="t-cyan fw-semi">0</span>
                         <span class="kpi-sep">|</span>
                         Weekend: <span id="statWeekendReportCount" class="t-orange-soft fw-semi">0</span>
+                        <span class="kpi-sep">|</span>
+                        Days: <span id="statDaysReportCount" class="t-indigo-soft fw-semi">0</span>
                     </p>
                 </div>
             </section>
@@ -295,7 +299,7 @@
                             <svg class="svg-icon svg-md t-blue"><use href="#icon-clock"></use></svg>
                             Days Since Last Leave (On Board &amp; Temp Attached)
                         </h2>
-                        <p class="section-sub">Click any category card below to filter (Sick &amp; Weekend Leave do not reset count; 3+ day Weekend Leave deducts 1 day)</p>
+                        <p class="section-sub">Click any category card below to filter (Sick, Weekend &amp; Days Leave do not reset count; Days Leave &amp; 3+ day Weekend Leave deduct 1 day)</p>
                     </div>
                     <div class="head-actions no-print">
                         <button type="button" id="missingDateBtn" data-category="MISSING" class="btn btn-sm btn-warn-outline hidden">
@@ -341,8 +345,9 @@
                         <select id="statusFilter" class="filter-select" aria-label="Filter by Status">
                             <option value="ALL">All Statuses</option>
                             <option value="On Board">On Board</option>
-                            <option value="ALL_LEAVE">All Leave (Normal + Sick + Weekend)</option>
+                            <option value="ALL_LEAVE">All Leave (Normal + Sick + Weekend + Days)</option>
                             <option value="On Leave">On Leave (Normal)</option>
+                            <option value="Days Leave">Days Leave</option>
                             <option value="Sick Leave">Sick Leave</option>
                             <option value="Weekend Leave">Weekend Leave</option>
                             <option value="Temp Attached">Temp Attached</option>
@@ -398,6 +403,7 @@
                     <label for="leaveTypeSelect" class="form-label">Leave Type *</label>
                     <select id="leaveTypeSelect" class="form-select fw-semi">
                         <option value="On Leave">Normal Leave (With Travel Days)</option>
+                        <option value="Days Leave">Days Leave (1 Day • With Travel Days)</option>
                         <option value="Weekend Leave">Weekend Leave (1630 Out – 0730 In)</option>
                         <option value="Sick Leave">Sick Leave (No Travel Days)</option>
                     </select>
@@ -501,13 +507,14 @@
                     <select id="status" class="form-select">
                         <option value="On Board">On Board</option>
                         <option value="On Leave">On Leave (Normal / Scheduled)</option>
+                        <option value="Days Leave">Days Leave (1 Day • With Travel)</option>
                         <option value="Weekend Leave">Weekend Leave (1630 Out – 0730 In)</option>
                         <option value="Sick Leave">Sick Leave (No Travel)</option>
                         <option value="Temp Attached">Temp Attached (Other Base)</option>
                     </select>
                 </div>
 
-                <!-- Normal Leave, Weekend Leave & Sick Leave Fields -->
+                <!-- Normal Leave, Days Leave, Weekend Leave & Sick Leave Fields -->
                 <div id="leaveFields" class="form-section hidden">
                     <div id="leaveGridContainer" class="form-grid-3">
                         <div id="travelHomeFieldWrap" class="form-group">
@@ -567,11 +574,11 @@
                             <input type="date" id="lastReturnedDate" class="form-input">
                         </div>
                         <div class="form-group">
-                            <label for="weekendDeductionDays" class="form-label t-orange-soft">Weekend Deduct (Days)</label>
+                            <label for="weekendDeductionDays" class="form-label t-orange-soft">Leave Deduct (Days)</label>
                             <input type="number" id="weekendDeductionDays" min="0" value="0" class="form-input">
                         </div>
                     </div>
-                    <p class="help-text">Used to count days since last Normal Leave (preserved across Sick &amp; Weekend Leave; Weekend Deduction resets to 0 after Normal Leave).</p>
+                    <p class="help-text">Used to count days since last Normal Leave (preserved across Sick, Weekend &amp; Days Leave; Deduction resets to 0 after Normal Leave).</p>
                 </div>
 
                 <div class="modal-footer">
