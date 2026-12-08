@@ -139,6 +139,7 @@ let currentDayCategoryFilter = "ALL";
 let currentDbVersion = null;
 let autoRefreshTimer = null;
 let activeRequests = 0;
+let foregroundRequests = 0;
 let latestRequestSeq = 0;
 let latestWriteSeq = 0;
 let isExtendSickMode = false;
@@ -188,8 +189,11 @@ async function callDriveApi(payload, { silent = false } = {}) {
     const isWrite = payload.action !== "list";
     if (isWrite) latestWriteSeq = seq;
 
-    activeRequests++;
-    if (!silent) setSyncUI(true);
+ activeRequests++;
+    if (!silent) {
+        callDriveApi._fg = (callDriveApi._fg || 0) + 1;
+        setSyncUI(true);
+    }
 
     try {
         const token = await auth.currentUser.getIdToken();
@@ -198,7 +202,18 @@ async function callDriveApi(payload, { silent = false } = {}) {
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify({ ...payload, token })
         });
-        const result = await resp.json();
+        if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}: Server error`);
+        }
+
+        const rawText = await resp.text();
+        let result;
+        try {
+            result = JSON.parse(rawText);
+        } catch (_) {
+            throw new Error("Invalid response received from Google Apps Script.");
+        }
+
         if (!result.ok) {
             throw new Error(result.error || "Google Drive API Error");
         }
@@ -211,27 +226,42 @@ async function callDriveApi(payload, { silent = false } = {}) {
         if (result.version) {
             currentDbVersion = result.version;
         }
+
         if (result.changed !== false && Array.isArray(result.records)) {
-            personnelData = sortPersonnelList(result.records);
-            saveLocalCache(personnelData, currentDbVersion);
-            recomputeAndRender();
+            // Safety Guard: Delete නොවන request එකකදී server එකෙන් 0 records ආවොත් local data මකන්න එපා
+            if (payload.action !== "delete" && result.records.length === 0 && personnelData.length > 0) {
+                console.warn("Blocked empty records overwrite from server.");
+            } else {
+                personnelData = sortPersonnelList(result.records);
+                saveLocalCache(personnelData, currentDbVersion);
+                recomputeAndRender();
+            }
+        } else if (isWrite) {
+            await syncFromDrive({ silent: true, force: true });
         }
 
         const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-        setSyncUI(false, `Synced with SLNS_RANARISI_HARDLINE_DB.json at ${timeStr}`);
+        if ((callDriveApi._fg || 0) <= (silent ? 0 : 1)) {
+            setSyncUI(false, `Synced with SLNS_RANARISI_HARDLINE_DB.json at ${timeStr}`);
+        }
         return result;
     } catch (err) {
         console.error("Drive API Error:", err);
-        setSyncUI(false, `Sync failed: ${err.message}`);
+        if ((callDriveApi._fg || 0) <= (silent ? 0 : 1)) {
+            setSyncUI(false, `Sync failed (showing cached data): ${err.message}`);
+        }
         if (!silent) {
             throw err;
         }
         return null;
     } finally {
         activeRequests = Math.max(0, activeRequests - 1);
-        if (!silent && activeRequests === 0) {
-            dom.syncDriveBtn?.classList.remove("is-syncing");
-            if (dom.syncDriveBtn) dom.syncDriveBtn.disabled = false;
+        if (!silent) {
+            callDriveApi._fg = Math.max(0, (callDriveApi._fg || 0) - 1);
+            if (callDriveApi._fg === 0) {
+                dom.syncDriveBtn?.classList.remove("is-syncing");
+                if (dom.syncDriveBtn) dom.syncDriveBtn.disabled = false;
+            }
         }
     }
 }
@@ -1094,6 +1124,11 @@ async function handleLeaveFormSubmit(e) {
     if (person) {
         const todayState = getEffectiveState(person, todayStr);
         if (isExtendSickMode && isSick) {
+            const prevDays = parseInt(person.leaveDays, 10) || 1;
+            if (days <= prevDays) {
+                alert(`New total sick days (${days}) must be greater than existing sick days (${prevDays}).`);
+                return;
+            }
             if (!confirm(`Extend Sick Leave for ${person.rank} ${person.fullName}?\n\nStart: ${startStr}\nTotal Days: ${days}\nLast Day: ${newEndDate}\nNew Reporting Date: ${newReportDate}`)) return;
         } else if (isLeaveStatus(todayState.effStatus)) {
             if (!confirm(`${person.rank} ${person.fullName} is currently on ${todayState.effStatus.toUpperCase()}. Overwrite active leave dates?`)) return;
@@ -1129,6 +1164,17 @@ async function handleLeaveFormSubmit(e) {
                     updatePayload.lastReturnedDate = todayState.effLastReturned;
                 }
                 updatePayload.weekendDeductionDays = todayState.effDeduction;
+            } else if (person.status === "Days Leave") {
+                const prevTravelShip = getTravelShipDate(person);
+                if (prevTravelShip && todayStr >= prevTravelShip) {
+                    updatePayload.weekendDeductionDays = getStoredDeduction(person) + 1;
+                }
+            } else if (person.status === "Weekend Leave") {
+                const prevLeaveEnd = getLeaveEndDate(person);
+                const prevDays = parseInt(person.leaveDays, 10) || 0;
+                if (prevLeaveEnd && todayStr >= prevLeaveEnd && prevDays >= 3) {
+                    updatePayload.weekendDeductionDays = getStoredDeduction(person) + 1;
+                }
             } else if (person.status === "On Leave") {
                 const prevLeaveEnd = getLeaveEndDate(person);
                 if (prevLeaveEnd && prevLeaveEnd < todayStr && startStr > prevLeaveEnd) {
@@ -1139,6 +1185,7 @@ async function handleLeaveFormSubmit(e) {
         }
 
         await callDriveApi({ action: "update", id: personId, data: updatePayload });
+        resetAllFilters();
         closeAddLeaveModal();
     } catch (err) {
         console.error("Save Leave Error:", err);
@@ -1148,7 +1195,6 @@ async function handleLeaveFormSubmit(e) {
         dom.saveLeaveBtn.textContent = "Confirm & Save Leave";
     }
 }
-
 // =========================================
 // Add / Edit Personnel Modal
 // =========================================
@@ -1380,9 +1426,10 @@ async function handlePersonFormSubmit(e) {
     dom.savePersonBtn.disabled = true;
     dom.savePersonBtn.textContent = "Saving...";
 
-    try {
+  try {
         if (docId) await callDriveApi({ action: "update", id: docId, data });
         else await callDriveApi({ action: "add", data });
+        resetAllFilters();
         closeModal();
     } catch (err) {
         console.error("Save Record Error:", err);
@@ -1745,6 +1792,7 @@ onAuthStateChanged(auth, (user) => {
         startAutoSync();
     } else {
         stopAutoSync();
+        localStorage.removeItem(LOCAL_CACHE_KEY);
         personnelData = [];
         enrichedCache = [];
         currentDayCategoryFilter = "ALL";
@@ -1825,24 +1873,41 @@ dom.statusFilter.addEventListener("change", onStatusFilterChange);
 dom.searchInput.addEventListener("input", renderTableRows);
 
 // Event Delegation for Table Actions
-dom.personnelTableBody.addEventListener("click", (e) => {
+dom.personnelTableBody.addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-action]");
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     const { action, id } = btn.dataset;
-    if (action === "edit") editPerson(id);
-    else if (action === "delete") deletePerson(id);
+    if (action === "edit") {
+        editPerson(id);
+    } else if (action === "delete") {
+        btn.disabled = true;
+        try {
+            await deletePerson(id);
+        } finally {
+            if (btn.isConnected) btn.disabled = false;
+        }
+    }
 });
 
 // Event Delegation for Alert Banner Actions
-dom.travelingList.addEventListener("click", (e) => {
+dom.travelingList.addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-action]");
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     const { action, id, leaveEnd } = btn.dataset;
-    if (action === "mark-returned") markReturned(id, leaveEnd);
-    else if (action === "mark-days-returned") markDaysReturned(id);
-    else if (action === "confirm-sick") confirmSickReturned(id);
-    else if (action === "extend-sick") openExtendSickModal(id);
-    else if (action === "confirm-weekend") confirmWeekendReturned(id);
+    if (action === "extend-sick") {
+        openExtendSickModal(id);
+        return;
+    }
+
+    btn.disabled = true;
+    try {
+        if (action === "mark-returned") await markReturned(id, leaveEnd);
+        else if (action === "mark-days-returned") await markDaysReturned(id);
+        else if (action === "confirm-sick") await confirmSickReturned(id);
+        else if (action === "confirm-weekend") await confirmWeekendReturned(id);
+    } finally {
+        if (btn.isConnected) btn.disabled = false;
+    }
 });
 
 // Leave Modal Listeners
@@ -1861,7 +1926,7 @@ dom.leaveTypeSelect.addEventListener("change", () => {
         exitExtendSickUI();
         checkSelectedLeaveWarning();
     }
-    if (leaveType === "Weekend Leave" && !dom.calcLeaveDays.value) {
+    if (leaveType === "Weekend Leave" && (!dom.calcLeaveDays.value || dom.calcLeaveDays.readOnly)) {
         dom.calcLeaveDays.value = 2;
     }
     calculateLeaveDates();
