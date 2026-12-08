@@ -13,7 +13,7 @@ const RANK_SENIORITY = [
     "MCPO", "FCPO", "CPO", "PO", "LS", "AB", "OD", "REC"
 ];
 
-const LEAVE_STATUSES = ["On Leave", "Sick Leave", "Weekend Leave"];
+const LEAVE_STATUSES = ["On Leave", "Days Leave", "Sick Leave", "Weekend Leave"];
 
 // Cached DOM Elements
 const dom = {
@@ -47,11 +47,13 @@ const dom = {
     statNormalLeave: document.getElementById("statNormalLeave"),
     statSickLeave: document.getElementById("statSickLeave"),
     statWeekendLeave: document.getElementById("statWeekendLeave"),
+    statDaysLeave: document.getElementById("statDaysLeave"),
     statTempAttach: document.getElementById("statTempAttach"),
     statTravelingToday: document.getElementById("statTravelingToday"),
     statTravelCount: document.getElementById("statTravelCount"),
     statSickReportCount: document.getElementById("statSickReportCount"),
     statWeekendReportCount: document.getElementById("statWeekendReportCount"),
+    statDaysReportCount: document.getElementById("statDaysReportCount"),
 
     cat0_10: document.getElementById("cat-0-10"),
     cat11_20: document.getElementById("cat-11-20"),
@@ -296,6 +298,10 @@ function isLeaveStatus(st) {
     return LEAVE_STATUSES.includes(st);
 }
 
+function isTravelLeaveStatus(st) {
+    return st === "On Leave" || st === "Days Leave";
+}
+
 function escapeHtml(str) {
     return String(str ?? "")
         .replace(/&/g, "&amp;")
@@ -356,7 +362,7 @@ function sortPersonnelList(list) {
 }
 
 function getLeaveEndDate(p) {
-    const days = parseInt(p.leaveDays, 10);
+    const days = p.status === "Days Leave" ? 1 : parseInt(p.leaveDays, 10);
     if (p.leaveStartDate && !isNaN(days) && days >= 1) {
         return addDaysToDateStr(p.leaveStartDate, days - 1);
     }
@@ -365,16 +371,16 @@ function getLeaveEndDate(p) {
 }
 
 function getTravelHomeDate(p) {
-    if (p.status !== "On Leave") return "";
+    if (!isTravelLeaveStatus(p.status)) return "";
     if (p.travelHomeDate) return p.travelHomeDate;
     if (p.leaveStartDate) return addDaysToDateStr(p.leaveStartDate, -1);
     return "";
 }
 
 function getTravelShipDate(p) {
-    if (p.status !== "On Leave") return "";
+    if (!isTravelLeaveStatus(p.status)) return "";
     if (p.travelingDate) return p.travelingDate;
-    const days = parseInt(p.leaveDays, 10);
+    const days = p.status === "Days Leave" ? 1 : parseInt(p.leaveDays, 10);
     if (p.leaveStartDate && !isNaN(days) && days >= 1) {
         return addDaysToDateStr(p.leaveStartDate, days);
     }
@@ -429,6 +435,17 @@ function getEffectiveState(p, refDate) {
             effStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
             effLastReturned = leaveEnd || p.lastReturnedDate || "";
             effDeduction = 0;
+            isAutoReturned = true;
+        }
+    } else if (p.status === "Days Leave") {
+        if (travelHome && refDate < travelHome) {
+            effStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+            isScheduledLeave = true;
+            scheduledLeaveType = "Days Leave";
+        } else if (travelShip && refDate > travelShip) {
+            effStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+            effLastReturned = p.lastReturnedDate || "";
+            effDeduction += 1;
             isAutoReturned = true;
         }
     } else if (p.status === "Sick Leave") {
@@ -502,10 +519,12 @@ function recomputeAndRender() {
     let normalLeaveCount = 0;
     let sickLeaveCount = 0;
     let weekendLeaveCount = 0;
+    let daysLeaveCount = 0;
     let tempAttachCount = 0;
     let travelTodayCount = 0;
     let sickReportTodayCount = 0;
     let weekendReportTodayCount = 0;
+    let daysReportTodayCount = 0;
     const returningTodayList = [];
     const cats = { "0-10": 0, "11-20": 0, "21-30": 0, "31-40": 0, "40+": 0, "MISSING": 0 };
 
@@ -525,6 +544,7 @@ function recomputeAndRender() {
         else if (effStatus === "On Leave") normalLeaveCount++;
         else if (effStatus === "Sick Leave") sickLeaveCount++;
         else if (effStatus === "Weekend Leave") weekendLeaveCount++;
+        else if (effStatus === "Days Leave") daysLeaveCount++;
         else if (effStatus === "Temp Attached") tempAttachCount++;
 
         if (effStatus === "On Leave" && travelShip === refDate) {
@@ -537,6 +557,19 @@ function recomputeAndRender() {
                 fullName,
                 leaveEnd,
                 returnType: "NORMAL_TRAVEL"
+            });
+        }
+
+        if (effStatus === "Days Leave" && travelShip === refDate) {
+            daysReportTodayCount++;
+            returningTodayList.push({
+                id: p.id,
+                preLeaveStatus: p.preLeaveStatus,
+                officialNo: offNo,
+                rank,
+                fullName,
+                leaveEnd,
+                returnType: "DAYS_TRAVEL"
             });
         }
 
@@ -593,19 +626,21 @@ function recomputeAndRender() {
         currentDayCategoryFilter = "ALL";
     }
 
-    const totalOnLeave = normalLeaveCount + sickLeaveCount + weekendLeaveCount;
+    const totalOnLeave = normalLeaveCount + sickLeaveCount + weekendLeaveCount + daysLeaveCount;
     dom.statTotal.textContent = total;
     dom.statOnBoard.textContent = onBoardCount;
     dom.statOnLeave.textContent = totalOnLeave;
     dom.statNormalLeave.textContent = normalLeaveCount;
     dom.statSickLeave.textContent = sickLeaveCount;
     dom.statWeekendLeave.textContent = weekendLeaveCount;
+    dom.statDaysLeave.textContent = daysLeaveCount;
     dom.statLeavePct.textContent = `${total > 0 ? ((totalOnLeave / total) * 100).toFixed(1) : 0}%`;
     dom.statTempAttach.textContent = tempAttachCount;
     dom.statTravelingToday.textContent = returningTodayList.length;
     dom.statTravelCount.textContent = travelTodayCount;
     dom.statSickReportCount.textContent = sickReportTodayCount;
     dom.statWeekendReportCount.textContent = weekendReportTodayCount;
+    dom.statDaysReportCount.textContent = daysReportTodayCount;
 
     dom.cat0_10.textContent = cats["0-10"];
     dom.cat11_20.textContent = cats["11-20"];
@@ -647,6 +682,22 @@ function recomputeAndRender() {
                         </div>
                         <div class="alert-actions no-print">
                             <button type="button" data-action="confirm-weekend" data-id="${escapeHtml(item.id)}" class="btn btn-xs btn-success">Confirm Reported</button>
+                        </div>
+                    </div>
+                `;
+            }
+            if (item.returnType === "DAYS_TRAVEL") {
+                const returnBtnLabel = item.preLeaveStatus === "Temp Attached" ? "Mark Returned" : "Mark On Board";
+                return `
+                    <div class="alert-item alert-item--indigo">
+                        <div>
+                            <span class="alert-tag alert-tag--indigo">${svgIcon("calendar")} Days Leave &bull; Traveling to Ship</span>
+                            <p class="alert-name">${escapeHtml(item.rank)} ${escapeHtml(item.fullName)}</p>
+                            <p class="alert-offno">${escapeHtml(item.officialNo)}</p>
+                            <p class="alert-note t-indigo-soft">1D Leave (-1 Day Deducted on Return)</p>
+                        </div>
+                        <div class="alert-actions no-print">
+                            <button type="button" data-action="mark-days-returned" data-id="${escapeHtml(item.id)}" class="btn btn-xs btn-success">${returnBtnLabel}</button>
                         </div>
                     </div>
                 `;
@@ -700,6 +751,9 @@ function renderTableRows() {
         let statusIcon = "";
         if (effStatus === "On Leave") {
             pillClass = "pill-leave";
+        } else if (effStatus === "Days Leave") {
+            pillClass = "pill-days";
+            statusIcon = svgIcon("calendar");
         } else if (effStatus === "Sick Leave") {
             pillClass = "pill-sick";
             statusIcon = svgIcon("medical");
@@ -715,6 +769,8 @@ function renderTableRows() {
             reportedOrEndHtml = `<span class="t-emerald">${escapeHtml(effLastReturned) || "-"}</span>`;
         } else if (effStatus === "On Leave") {
             reportedOrEndHtml = `<span class="t-rose fw-med">${escapeHtml(leaveEnd) || "-"}</span>`;
+        } else if (effStatus === "Days Leave") {
+            reportedOrEndHtml = `<span class="t-indigo fw-med">${escapeHtml(leaveEnd) || "-"}</span>`;
         } else if (effStatus === "Sick Leave") {
             reportedOrEndHtml = `<span class="t-cyan fw-med">${escapeHtml(leaveEnd) || "-"}</span>`;
         } else if (effStatus === "Weekend Leave") {
@@ -727,6 +783,8 @@ function renderTableRows() {
         let leaveOrAttachInfoHtml = `<span class="t-dim">-</span>`;
         if (effStatus === "On Leave") {
             leaveOrAttachInfoHtml = `<span class="t-light">${escapeHtml(p.leaveStartDate) || "-"} (${escapeHtml(p.leaveDays) || "?"}D)</span>`;
+        } else if (effStatus === "Days Leave") {
+            leaveOrAttachInfoHtml = `<span class="t-indigo-soft">${svgIcon("calendar")} ${escapeHtml(p.leaveStartDate) || "-"} (1D) <span class="t-amber fw-semi">(-1D)</span></span>`;
         } else if (effStatus === "Sick Leave") {
             leaveOrAttachInfoHtml = `<span class="t-cyan-soft">${svgIcon("medical")} ${escapeHtml(p.leaveStartDate) || "-"} (${escapeHtml(p.leaveDays) || "?"}D &bull; No Travel)</span>`;
         } else if (effStatus === "Weekend Leave") {
@@ -737,6 +795,8 @@ function renderTableRows() {
             if (isScheduledLeave) {
                 if (scheduledLeaveType === "Weekend Leave") {
                     extraStr = ` <span class="t-orange-soft fs-xxs ml-1">${svgIcon("calendar")} Next Weekend: ${escapeHtml(p.leaveStartDate)} (${escapeHtml(p.leaveDays)}D &bull; Out ${escapeHtml(weekendDepartDate)} 1630)</span>`;
+                } else if (scheduledLeaveType === "Days Leave") {
+                    extraStr = ` <span class="t-indigo-soft fs-xxs ml-1">${svgIcon("calendar")} Next Days Leave: ${escapeHtml(p.leaveStartDate)} (1D &bull; Out ${escapeHtml(travelHome)})</span>`;
                 } else {
                     const label = scheduledLeaveType === "Sick Leave" ? "Next Sick" : "Next";
                     extraStr = ` <span class="t-sky fs-xxs ml-1">${svgIcon("calendar")} ${label}: ${escapeHtml(p.leaveStartDate)} (${escapeHtml(p.leaveDays)}D)</span>`;
@@ -755,6 +815,8 @@ function renderTableRows() {
                     ? "Out Today 1630"
                     : `Out: ${escapeHtml(weekendDepartDate)} 1630`;
                 leaveOrAttachInfoHtml = `<span class="t-orange-soft fw-med">${svgIcon("calendar")} Weekend: ${escapeHtml(p.leaveStartDate)} (${escapeHtml(p.leaveDays)}D) &bull; ${outText}</span>`;
+            } else if (scheduledLeaveType === "Days Leave") {
+                leaveOrAttachInfoHtml = `<span class="t-indigo-soft fw-med">${svgIcon("calendar")} Scheduled Days: ${escapeHtml(p.leaveStartDate)} (1D) &bull; Out: ${escapeHtml(travelHome)}</span>`;
             } else {
                 leaveOrAttachInfoHtml = `<span class="t-sky fw-med">${svgIcon("calendar")} Scheduled: ${escapeHtml(p.leaveStartDate)} (${escapeHtml(p.leaveDays)}D) &bull; Out: ${escapeHtml(travelHome)}</span>`;
             }
@@ -767,6 +829,8 @@ function renderTableRows() {
         let travelOrReportHtml = `<span class="t-dim">-</span>`;
         if (effStatus === "On Leave") {
             travelOrReportHtml = `<span class="t-amber fw-med">${escapeHtml(travelShip) || "-"}</span>`;
+        } else if (effStatus === "Days Leave") {
+            travelOrReportHtml = `<span class="t-indigo-soft fw-med">${escapeHtml(travelShip) || "-"}</span>`;
         } else if (effStatus === "Sick Leave") {
             travelOrReportHtml = `<span class="t-cyan fw-med">Report: ${escapeHtml(sickReturnDate) || "-"}</span>`;
         } else if (effStatus === "Weekend Leave") {
@@ -855,6 +919,7 @@ function populateLeavePersonDropdown(refDate) {
         let schedTag = "LEAVE";
         if (scheduledLeaveType === "Sick Leave") schedTag = "SICK";
         else if (scheduledLeaveType === "Weekend Leave") schedTag = "WEEKEND";
+        else if (scheduledLeaveType === "Days Leave") schedTag = "DAYS";
         const statusLabel = isScheduledLeave
             ? `${effStatus} • SCHEDULED ${schedTag}`
             : effStatus;
@@ -871,6 +936,7 @@ function openAddLeaveModal() {
     populateLeavePersonDropdown(getActiveRefDate());
     dom.leaveForm.reset();
     dom.leaveTypeSelect.value = "On Leave";
+    dom.calcLeaveDays.readOnly = false;
     calculateLeaveDates();
     checkSelectedLeaveWarning();
     dom.leaveModal.classList.remove("hidden");
@@ -885,6 +951,7 @@ function openExtendSickModal(personId) {
     dom.leaveForm.reset();
     dom.leavePersonSelect.value = personId;
     dom.leaveTypeSelect.value = "Sick Leave";
+    dom.calcLeaveDays.readOnly = false;
 
     const prevDays = parseInt(person.leaveDays, 10) || 1;
     const origStart = person.leaveStartDate || getActiveRefDate();
@@ -921,6 +988,9 @@ function checkSelectedLeaveWarning() {
     if (todayState.effStatus === "On Leave") {
         dom.leaveOverlapWarning.innerHTML = `${svgIcon("alert")} Currently on <b>Normal Leave</b> (${escapeHtml(person.leaveStartDate)} for ${escapeHtml(person.leaveDays)}D). Saving will overwrite active leave.`;
         dom.leaveOverlapWarning.classList.remove("hidden");
+    } else if (todayState.effStatus === "Days Leave") {
+        dom.leaveOverlapWarning.innerHTML = `${svgIcon("alert")} Currently on <b>Days Leave</b> (${escapeHtml(person.leaveStartDate)} for 1D). Saving will overwrite active days leave.`;
+        dom.leaveOverlapWarning.classList.remove("hidden");
     } else if (todayState.effStatus === "Sick Leave") {
         dom.leaveOverlapWarning.innerHTML = `${svgIcon("alert")} Currently on <b>Sick Leave</b> (${escapeHtml(person.leaveStartDate)} for ${escapeHtml(person.leaveDays)}D). Saving will overwrite active sick leave.`;
         dom.leaveOverlapWarning.classList.remove("hidden");
@@ -939,8 +1009,17 @@ function calculateLeaveDates() {
     const leaveType = dom.leaveTypeSelect.value;
     const isSick = leaveType === "Sick Leave";
     const isWeekend = leaveType === "Weekend Leave";
+    const isDaysLeave = leaveType === "Days Leave";
+
+    if (isDaysLeave) {
+        dom.calcLeaveDays.value = 1;
+        dom.calcLeaveDays.readOnly = true;
+    } else {
+        dom.calcLeaveDays.readOnly = false;
+    }
+
     const startStr = dom.calcLeaveStart.value;
-    const days = parseInt(dom.calcLeaveDays.value, 10);
+    const days = isDaysLeave ? 1 : parseInt(dom.calcLeaveDays.value, 10);
 
     dom.calcLeaveStartLabel.textContent = isWeekend
         ? "First Leave Day (e.g. Saturday) *"
@@ -950,7 +1029,7 @@ function calculateLeaveDates() {
     dom.previewTravelHomeRow.classList.toggle("hidden", isSick);
     dom.previewTravelHomeLabel.textContent = isWeekend
         ? "Departure from Ship (Stays On Board):"
-        : "Travel to Home (Auto On Leave From):";
+        : (isDaysLeave ? "Travel to Home (Auto Days Leave From):" : "Travel to Home (Auto On Leave From):");
 
     if (isSick) {
         dom.previewLeaveEndLabel.textContent = "Sick Leave End Date (Last Day):";
@@ -964,6 +1043,10 @@ function calculateLeaveDates() {
         } else {
             dom.previewLeaveNote.innerHTML = `${svgIcon("calendar", "svg-sm t-orange")} Stays On Board on Departure Day (out at 1630). Auto switches to Weekend Leave on First Leave Day, and alerts at 0730 on Reporting Date. Does NOT reset Normal Leave count.`;
         }
+    } else if (isDaysLeave) {
+        dom.previewLeaveEndLabel.textContent = "Days Leave End Date (1 Day):";
+        dom.previewTravelShipLabel.textContent = "Travel to Ship (Auto Return After):";
+        dom.previewLeaveNote.innerHTML = `${svgIcon("calendar", "svg-sm t-indigo")} <span class="t-indigo-soft fw-semi">Days Leave (1 Day + Travel Days):</span> <b>01 day</b> will be deducted from previous Normal Leave days count upon return (resets to normal after next Normal Leave).`;
     } else {
         dom.previewLeaveEndLabel.textContent = "Leave End Date (Count Starts From):";
         dom.previewTravelShipLabel.textContent = "Travel to Ship (Auto Return After):";
@@ -996,10 +1079,11 @@ async function handleLeaveFormSubmit(e) {
     e.preventDefault();
     const personId = dom.leavePersonSelect.value;
     const leaveType = dom.leaveTypeSelect.value;
-    const isNormal = leaveType === "On Leave";
+    const isDaysLeave = leaveType === "Days Leave";
+    const isTravelLeave = leaveType === "On Leave" || isDaysLeave;
     const isSick = leaveType === "Sick Leave";
     const startStr = dom.calcLeaveStart.value;
-    const days = parseInt(dom.calcLeaveDays.value, 10);
+    const days = isDaysLeave ? 1 : parseInt(dom.calcLeaveDays.value, 10);
     if (!personId || !startStr || isNaN(days) || days < 1) return;
 
     const person = personnelData.find(item => item.id === personId);
@@ -1024,10 +1108,10 @@ async function handleLeaveFormSubmit(e) {
     try {
         const updatePayload = {
             status: leaveType,
-            travelHomeDate: isNormal ? addDaysToDateStr(startStr, -1) : "",
+            travelHomeDate: isTravelLeave ? addDaysToDateStr(startStr, -1) : "",
             leaveStartDate: startStr,
             leaveDays: days,
-            travelingDate: isNormal ? addDaysToDateStr(startStr, days) : ""
+            travelingDate: isTravelLeave ? addDaysToDateStr(startStr, days) : ""
         };
 
         if (person) {
@@ -1078,6 +1162,7 @@ function openModal() {
     dom.docId.value = "";
     dom.preLeaveStatusInput.value = "";
     dom.weekendDeductionDays.value = 0;
+    dom.leaveDaysInput.readOnly = false;
     dom.modalTitle.textContent = "Add Personnel Record";
     toggleFormFields(false);
     dom.personModal.classList.remove("hidden");
@@ -1089,8 +1174,9 @@ function closeModal() {
 
 function autoCalcEditLeaveDates() {
     const status = dom.status.value;
+    const isDaysLeave = status === "Days Leave";
     const startStr = dom.leaveStartDate.value;
-    const days = parseInt(dom.leaveDaysInput.value, 10);
+    const days = isDaysLeave ? 1 : parseInt(dom.leaveDaysInput.value, 10);
 
     if (status === "Sick Leave" || status === "Weekend Leave") {
         const isWeekend = status === "Weekend Leave";
@@ -1121,10 +1207,12 @@ function autoCalcEditLeaveDates() {
 function toggleFormFields(fromUserChange = false) {
     const status = dom.status.value;
     const isNormalLeave = status === "On Leave";
+    const isDaysLeave = status === "Days Leave";
     const isSickLeave = status === "Sick Leave";
     const isWeekendLeave = status === "Weekend Leave";
+    const isTravelLeave = isNormalLeave || isDaysLeave;
     const isNonTravelLeave = isSickLeave || isWeekendLeave;
-    const isAnyLeave = isNormalLeave || isNonTravelLeave;
+    const isAnyLeave = isTravelLeave || isNonTravelLeave;
 
     dom.leaveFields.classList.toggle("hidden", !isAnyLeave);
     dom.travelHomeFieldWrap.classList.toggle("hidden", isNonTravelLeave);
@@ -1135,6 +1223,13 @@ function toggleFormFields(fromUserChange = false) {
     dom.editLeaveStartLabel.textContent = isWeekendLeave
         ? "First Leave Day (Sat) *"
         : "Leave Start *";
+
+    if (isDaysLeave) {
+        dom.leaveDaysInput.value = 1;
+        dom.leaveDaysInput.readOnly = true;
+    } else {
+        dom.leaveDaysInput.readOnly = false;
+    }
 
     if (isNonTravelLeave) {
         dom.nonTravelPreviewWrap.classList.toggle("preview-box--orange", isWeekendLeave);
@@ -1158,7 +1253,7 @@ function toggleFormFields(fromUserChange = false) {
     dom.leaveStartDate.required = isAnyLeave;
     dom.leaveDaysInput.required = isAnyLeave;
 
-    if (isNonTravelLeave || (isNormalLeave && fromUserChange)) {
+    if (isNonTravelLeave || (isTravelLeave && fromUserChange)) {
         autoCalcEditLeaveDates();
     }
 }
@@ -1209,546 +1304,4 @@ function editPerson(id) {
 
 async function handlePersonFormSubmit(e) {
     e.preventDefault();
-    const docId = dom.docId.value;
-    const officialNo = dom.officialNo.value.trim().toUpperCase();
-    const fullName = dom.fullName.value.trim().toUpperCase();
-    const rankVal = dom.rank.value.trim().toUpperCase();
-    const status = dom.status.value;
-
-    if (!officialNo || !fullName || !rankVal) {
-        alert("Please fill in Official Number, Rank/Rate, and Name with Initials.");
-        return;
-    }
-
-    const isNormalLeave = status === "On Leave";
-    const isSickLeave = status === "Sick Leave";
-    const isWeekendLeave = status === "Weekend Leave";
-    const isAnyLeave = isNormalLeave || isSickLeave || isWeekendLeave;
-
-    const duplicate = personnelData.find(p => (p.officialNo || "").trim().toUpperCase() === officialNo && p.id !== docId);
-    if (duplicate) {
-        alert(`Official Number "${officialNo}" already exists (${duplicate.rank} ${duplicate.fullName}).`);
-        return;
-    }
-
-    const leaveStart = dom.leaveStartDate.value;
-    const leaveDaysNum = parseInt(dom.leaveDaysInput.value, 10);
-    let travelHome = dom.travelHomeDate.value;
-    let travelShip = dom.travelingDate.value;
-
-    if (isNormalLeave && leaveStart && !isNaN(leaveDaysNum) && leaveDaysNum >= 1) {
-        if (!travelHome) travelHome = addDaysToDateStr(leaveStart, -1);
-        if (!travelShip) travelShip = addDaysToDateStr(leaveStart, leaveDaysNum);
-        const leaveEnd = addDaysToDateStr(leaveStart, leaveDaysNum - 1);
-        if (travelHome > leaveStart || travelShip < leaveEnd) {
-            alert("Travel to Home must be on or before Leave Start, and Travel to Ship must be on or after Leave End.");
-            return;
-        }
-    }
-
-    let lastReturnedVal = dom.lastReturnedDate.value;
-    let deductionVal = Math.max(0, parseInt(dom.weekendDeductionDays.value, 10) || 0);
-    const todayStr = getLocalTodayStr();
-
-    if (docId && (isSickLeave || isWeekendLeave)) {
-        const existingPerson = personnelData.find(item => item.id === docId);
-        if (existingPerson && existingPerson.status === "On Leave") {
-            const prevLeaveEnd = getLeaveEndDate(existingPerson);
-            if (prevLeaveEnd && prevLeaveEnd < todayStr && leaveStart > prevLeaveEnd && lastReturnedVal === (existingPerson.lastReturnedDate || "")) {
-                lastReturnedVal = prevLeaveEnd;
-                deductionVal = 0;
-            }
-        }
-    }
-
-    const preLeaveStatus = dom.preLeaveStatusInput.value || "On Board";
-    const keepAttachInfo = status === "Temp Attached" || (isAnyLeave && preLeaveStatus === "Temp Attached");
-
-    const data = {
-        officialNo,
-        rank: rankVal,
-        fullName,
-        status,
-        travelHomeDate: isNormalLeave ? travelHome : "",
-        leaveStartDate: isAnyLeave ? leaveStart : "",
-        leaveDays: (isAnyLeave && !isNaN(leaveDaysNum) && leaveDaysNum >= 1) ? leaveDaysNum : "",
-        travelingDate: isNormalLeave ? travelShip : "",
-        preLeaveStatus: isAnyLeave ? preLeaveStatus : "",
-        attachedBase: keepAttachInfo ? dom.attachedBase.value.trim().toUpperCase() : "",
-        attachDate: keepAttachInfo ? dom.attachDate.value : "",
-        lastReturnedDate: lastReturnedVal,
-        weekendDeductionDays: deductionVal
-    };
-
-    dom.savePersonBtn.disabled = true;
-    dom.savePersonBtn.textContent = "Saving...";
-
-    try {
-        if (docId) await callDriveApi({ action: "update", id: docId, data });
-        else await callDriveApi({ action: "add", data });
-        closeModal();
-    } catch (err) {
-        console.error("Save Record Error:", err);
-        alert("Failed to save personnel record: " + err.message);
-    } finally {
-        dom.savePersonBtn.disabled = false;
-        dom.savePersonBtn.textContent = "Save Record";
-    }
-}
-
-// =========================================
-// Return Confirmation & Delete Actions
-// =========================================
-async function markReturned(id, leaveEndDate) {
-    const person = personnelData.find(item => item.id === id);
-    const refDate = getActiveRefDate();
-    const todayStr = getLocalTodayStr();
-    const restoredStatus = (person && person.preLeaveStatus === "Temp Attached") ? "Temp Attached" : "On Board";
-    const dateWarn = refDate !== todayStr ? `\n\nNote: Reference Date is ${refDate} (Today is ${todayStr}).` : "";
-
-    if (person && !confirm(`Confirm ${person.rank} ${person.fullName} returned to ${restoredStatus}?${dateWarn}`)) {
-        return;
-    }
-
-    const payload = {
-        status: restoredStatus,
-        lastReturnedDate: leaveEndDate || refDate,
-        weekendDeductionDays: 0,
-        travelHomeDate: "",
-        leaveStartDate: "",
-        leaveDays: "",
-        travelingDate: "",
-        preLeaveStatus: ""
-    };
-    if (restoredStatus !== "Temp Attached") {
-        payload.attachedBase = "";
-        payload.attachDate = "";
-    }
-
-    try {
-        await callDriveApi({ action: "update", id, data: payload });
-    } catch (err) {
-        console.error("Mark Returned Error:", err);
-        alert("Failed to update return status: " + err.message);
-    }
-}
-
-async function confirmSickReturned(id) {
-    const person = personnelData.find(item => item.id === id);
-    const refDate = getActiveRefDate();
-    const todayStr = getLocalTodayStr();
-    const restoredStatus = (person && person.preLeaveStatus === "Temp Attached") ? "Temp Attached" : "On Board";
-    const dateWarn = refDate !== todayStr ? `\n\nNote: Reference Date is ${refDate} (Today is ${todayStr}).` : "";
-
-    if (person && !confirm(`Confirm ${person.rank} ${person.fullName} reported back from Sick Leave to ${restoredStatus}?${dateWarn}`)) {
-        return;
-    }
-
-    try {
-        await callDriveApi({
-            action: "update",
-            id,
-            data: {
-                status: restoredStatus,
-                travelHomeDate: "",
-                leaveStartDate: "",
-                leaveDays: "",
-                travelingDate: "",
-                preLeaveStatus: ""
-            }
-        });
-    } catch (err) {
-        console.error("Confirm Sick Return Error:", err);
-        alert("Failed to confirm sick leave return: " + err.message);
-    }
-}
-
-async function confirmWeekendReturned(id) {
-    const person = personnelData.find(item => item.id === id);
-    if (!person) return;
-
-    const refDate = getActiveRefDate();
-    const todayStr = getLocalTodayStr();
-    const restoredStatus = person.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
-    const wkDays = parseInt(person.leaveDays, 10) || 0;
-    const addDeduct = wkDays >= 3 ? 1 : 0;
-    const newTotalDeduct = getStoredDeduction(person) + addDeduct;
-    const deductInfo = addDeduct > 0 ? `\n\n3+ Day Weekend Leave: 01 day deducted (Total deduction: -${newTotalDeduct}).` : "";
-    const dateWarn = refDate !== todayStr ? `\n\nNote: Reference Date is ${refDate} (Today is ${todayStr}).` : "";
-
-    if (!confirm(`Confirm ${person.rank} ${person.fullName} reported back from Weekend Leave (0730) to ${restoredStatus}?${deductInfo}${dateWarn}`)) {
-        return;
-    }
-
-    try {
-        await callDriveApi({
-            action: "update",
-            id,
-            data: {
-                status: restoredStatus,
-                weekendDeductionDays: newTotalDeduct,
-                travelHomeDate: "",
-                leaveStartDate: "",
-                leaveDays: "",
-                travelingDate: "",
-                preLeaveStatus: ""
-            }
-        });
-    } catch (err) {
-        console.error("Confirm Weekend Return Error:", err);
-        alert("Failed to confirm weekend leave return: " + err.message);
-    }
-}
-
-async function deletePerson(id) {
-    if (!confirm("Are you sure you want to delete this record?")) return;
-    try {
-        await callDriveApi({ action: "delete", id });
-    } catch (err) {
-        console.error("Delete Record Error:", err);
-        alert("Failed to delete record: " + err.message);
-    }
-}
-
-// =========================================
-// JSON & CSV Import / Export
-// =========================================
-function parseCSVLine(line) {
-    const out = [];
-    let cur = "";
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
-        else if (ch === '"') { inQuotes = !inQuotes; }
-        else if (ch === "," && !inQuotes) { out.push(cur.trim()); cur = ""; }
-        else { cur += ch; }
-    }
-    out.push(cur.trim());
-    return out;
-}
-
-async function handleCSVImport(event) {
-    const file = event.target.files[0];
-    if (!file) return;
-
-    try {
-        const text = await file.text();
-        let records = [];
-
-        if (file.name.toLowerCase().endsWith(".json")) {
-            const parsed = JSON.parse(text);
-            const rawList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.records) ? parsed.records : []);
-            records = rawList.map(r => ({
-                officialNo: (r.officialNo || "").trim().toUpperCase(),
-                rank: (r.rank || "").trim().toUpperCase(),
-                fullName: (r.fullName || "").trim().toUpperCase(),
-                status: r.status || "On Board",
-                lastReturnedDate: r.lastReturnedDate || "",
-                leaveStartDate: r.leaveStartDate || "",
-                leaveDays: r.leaveDays || "",
-                travelHomeDate: r.travelHomeDate || "",
-                travelingDate: r.travelingDate || "",
-                attachedBase: (r.attachedBase || "").trim().toUpperCase(),
-                attachDate: r.attachDate || "",
-                weekendDeductionDays: parseInt(r.weekendDeductionDays, 10) || 0,
-                preLeaveStatus: r.preLeaveStatus || ""
-            })).filter(r => r.officialNo);
-        } else {
-            const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(l => l.trim());
-            if (lines.length < 2) {
-                alert("CSV file is empty.");
-                return;
-            }
-
-            for (let i = 1; i < lines.length; i++) {
-                const cols = parseCSVLine(lines[i]);
-                if (cols.length < 4 || !cols[0]) continue;
-
-                const rawStatus = (cols[3] || "").toUpperCase();
-                let status = "On Board";
-                if (rawStatus.includes("SICK")) status = "Sick Leave";
-                else if (rawStatus.includes("WEEKEND")) status = "Weekend Leave";
-                else if (rawStatus.includes("LEAVE")) status = "On Leave";
-                else if (rawStatus.includes("ATTACH")) status = "Temp Attached";
-
-                const isNormal = status === "On Leave";
-                const isAnyLeave = isLeaveStatus(status);
-                const leaveStart = cols[5] || "";
-                const leaveDaysNum = parseInt(cols[6], 10);
-                const rawTravelCol = (cols[7] || "").split(" ")[0] || "";
-                const travelHome = isNormal && leaveStart ? addDaysToDateStr(leaveStart, -1) : "";
-                const travelShip = isNormal
-                    ? (rawTravelCol || (leaveStart && !isNaN(leaveDaysNum) ? addDaysToDateStr(leaveStart, leaveDaysNum) : ""))
-                    : "";
-
-                const rawDeduct = cols[11] ? Math.abs(parseInt(cols[11], 10)) : 0;
-                const weekendDeductionDays = !isNaN(rawDeduct) && rawDeduct > 0 ? rawDeduct : 0;
-
-                records.push({
-                    officialNo: cols[0].toUpperCase(),
-                    rank: (cols[1] || "").toUpperCase(),
-                    fullName: (cols[2] || "").toUpperCase(),
-                    status,
-                    lastReturnedDate: (status === "On Board" || status === "Temp Attached") ? (cols[4] || "") : "",
-                    leaveStartDate: isAnyLeave ? leaveStart : "",
-                    leaveDays: (isAnyLeave && !isNaN(leaveDaysNum) && leaveDaysNum >= 1) ? leaveDaysNum : "",
-                    travelHomeDate: travelHome,
-                    travelingDate: travelShip,
-                    attachedBase: status === "Temp Attached" ? (cols[8] || "").toUpperCase() : "",
-                    attachDate: status === "Temp Attached" ? (cols[9] || "") : "",
-                    weekendDeductionDays,
-                    preLeaveStatus: isAnyLeave ? "On Board" : ""
-                });
-            }
-        }
-
-        if (records.length === 0) {
-            alert("No valid personnel records found in file.");
-            return;
-        }
-        if (!confirm(`Import ${records.length} personnel records into Google Drive?\n(Existing Official Numbers will be skipped.)`)) {
-            return;
-        }
-
-        const res = await callDriveApi({ action: "bulkImport", records });
-        if (res) {
-            alert(`Import complete! Added ${res.added} new records to Google Drive.`);
-        }
-    } catch (err) {
-        console.error("Import Error:", err);
-        alert("Import failed: " + err.message);
-    } finally {
-        event.target.value = "";
-    }
-}
-
-function exportToCSV() {
-    const refDate = getActiveRefDate();
-    const headers = [
-        "OFFICIAL NO", "RANK / RATE", "NAME", "STATUS", "REPORTED / LEAVE END",
-        "LEAVE START", "LEAVE DAYS", "TRAVEL / REPORT DATE", "ATTACHED BASE",
-        "ATTACH DATE", "DAYS SINCE LEAVE", "WEEKEND DEDUCTION", "SCHEDULED / NOTE"
-    ];
-
-    const rows = personnelData.map(p => {
-        const {
-            effStatus, effLastReturned, effDeduction, leaveEnd, travelShip,
-            sickReturnDate, weekendReturnDate, weekendDepartDate,
-            isScheduledLeave, scheduledLeaveType, isSickReportToday, isWeekendReportToday
-        } = getEffectiveState(p, refDate);
-
-        const dateCol = (effStatus === "On Board" || effStatus === "Temp Attached") ? effLastReturned : leaveEnd;
-        let daysCol = "";
-        let deductCol = "";
-        if ((effStatus === "On Board" || effStatus === "Temp Attached") && effLastReturned) {
-            const rawDays = getDaysDifference(effLastReturned, refDate);
-            if (rawDays !== null && rawDays >= 0) {
-                daysCol = Math.max(0, rawDays - effDeduction);
-            }
-            if (effDeduction > 0) deductCol = `-${effDeduction}`;
-        }
-
-        let travelReportCol = "";
-        if (effStatus === "On Leave") travelReportCol = travelShip;
-        else if (effStatus === "Sick Leave") travelReportCol = sickReturnDate;
-        else if (effStatus === "Weekend Leave") travelReportCol = `${weekendReturnDate} 0730`;
-        else if (isSickReportToday) travelReportCol = `${sickReturnDate} (DUE TODAY)`;
-        else if (isWeekendReportToday) travelReportCol = `${weekendReturnDate} 0730 (DUE TODAY)`;
-
-        let noteCol = "";
-        if (isScheduledLeave) {
-            noteCol = scheduledLeaveType === "Weekend Leave"
-                ? `Weekend Leave: ${p.leaveStartDate} (${p.leaveDays}D, Out ${weekendDepartDate} 1630)`
-                : `${scheduledLeaveType}: ${p.leaveStartDate} (${p.leaveDays}D)`;
-        } else if (isSickReportToday) {
-            noteCol = "SICK LEAVE ENDED - REPORT TODAY";
-        } else if (isWeekendReportToday) {
-            noteCol = "WEEKEND LEAVE ENDED - REPORT BY 0730";
-        }
-
-        const isOnAnyLeave = isLeaveStatus(effStatus);
-        return [
-            (p.officialNo || "").toUpperCase(),
-            (p.rank || "").toUpperCase(),
-            (p.fullName || "").toUpperCase(),
-            effStatus.toUpperCase(),
-            dateCol,
-            isOnAnyLeave ? (p.leaveStartDate || "") : "",
-            isOnAnyLeave ? (p.leaveDays || "") : "",
-            travelReportCol,
-            effStatus === "Temp Attached" ? (p.attachedBase || "").toUpperCase() : "",
-            effStatus === "Temp Attached" ? (p.attachDate || "") : "",
-            daysCol,
-            deductCol,
-            noteCol
-        ];
-    });
-
-    const csvBody = [headers, ...rows]
-        .map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(","))
-        .join("\n");
-
-    const blob = new Blob(["\uFEFF" + csvBody], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `SLNS_RANARISI_HARD-LINE_${refDate}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-}
-
-// =========================================
-// Auth & Google Drive Sync Lifecycle
-// =========================================
-onAuthStateChanged(auth, (user) => {
-    dom.authLoader.classList.add("hidden");
-    if (user) {
-        dom.loginScreen.classList.add("hidden");
-        dom.appContainer.classList.remove("hidden");
-        startAutoSync();
-    } else {
-        stopAutoSync();
-        personnelData = [];
-        enrichedCache = [];
-        currentDayCategoryFilter = "ALL";
-        currentDbVersion = null;
-        isExtendSickMode = false;
-
-        dom.loginForm.reset();
-        dom.loginError.classList.add("hidden");
-        dom.statusFilter.value = "ALL";
-        dom.searchInput.value = "";
-        updateFilterUI();
-        dom.personnelTableBody.innerHTML = "";
-        dom.travelingList.innerHTML = "";
-        dom.travelAlertSection.classList.add("hidden");
-        closeModal();
-        closeAddLeaveModal();
-
-        dom.appContainer.classList.add("hidden");
-        dom.loginScreen.classList.remove("hidden");
-    }
-});
-
-// =========================================
-// Event Listeners Initialization
-// =========================================
-dom.referenceDate.value = getLocalTodayStr();
-
-dom.loginForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const email = dom.loginEmail.value.trim();
-    const pass = dom.loginPassword.value;
-    dom.loginError.classList.add("hidden");
-    dom.loginSubmitBtn.disabled = true;
-    dom.loginSubmitBtn.textContent = "Signing In...";
-    try {
-        await signInWithEmailAndPassword(auth, email, pass);
-    } catch (err) {
-        dom.loginError.textContent = "Invalid email or password.";
-        dom.loginError.classList.remove("hidden");
-    } finally {
-        dom.loginSubmitBtn.disabled = false;
-        dom.loginSubmitBtn.textContent = "Sign In";
-    }
-});
-
-dom.referenceDate.addEventListener("change", () => {
-    getActiveRefDate();
-    recomputeAndRender();
-});
-
-dom.addLeaveBtn.addEventListener("click", openAddLeaveModal);
-dom.addPersonnelBtn.addEventListener("click", openModal);
-if (dom.syncDriveBtn) {
-    dom.syncDriveBtn.addEventListener("click", () => syncFromDrive({ force: true }));
-}
-if (dom.importCsvBtn && dom.csvFileInput) {
-    dom.importCsvBtn.addEventListener("click", () => dom.csvFileInput.click());
-    dom.csvFileInput.addEventListener("change", handleCSVImport);
-}
-dom.exportCsvBtn.addEventListener("click", exportToCSV);
-dom.printPdfBtn.addEventListener("click", () => window.print());
-dom.logoutBtn.addEventListener("click", async () => {
-    try {
-        await signOut(auth);
-    } catch (err) {
-        console.error("Logout Error:", err);
-        alert("Failed to sign out. Please try again.");
-    }
-});
-
-// Category & Filter Listeners
-dom.catCards.forEach(card => {
-    card.addEventListener("click", () => filterByCategory(card.dataset.category));
-});
-dom.missingDateBtn.addEventListener("click", () => filterByCategory("MISSING"));
-dom.resetFiltersBtn.addEventListener("click", resetAllFilters);
-dom.statusFilter.addEventListener("change", onStatusFilterChange);
-dom.searchInput.addEventListener("input", renderTableRows);
-
-// Event Delegation for Table Actions
-dom.personnelTableBody.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-action]");
-    if (!btn) return;
-    const { action, id } = btn.dataset;
-    if (action === "edit") editPerson(id);
-    else if (action === "delete") deletePerson(id);
-});
-
-// Event Delegation for Alert Banner Actions
-dom.travelingList.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-action]");
-    if (!btn) return;
-    const { action, id, leaveEnd } = btn.dataset;
-    if (action === "mark-returned") markReturned(id, leaveEnd);
-    else if (action === "confirm-sick") confirmSickReturned(id);
-    else if (action === "extend-sick") openExtendSickModal(id);
-    else if (action === "confirm-weekend") confirmWeekendReturned(id);
-});
-
-// Leave Modal Listeners
-dom.closeLeaveModalBtn.addEventListener("click", closeAddLeaveModal);
-dom.cancelLeaveBtn.addEventListener("click", closeAddLeaveModal);
-dom.leaveModal.addEventListener("click", (e) => {
-    if (e.target === dom.leaveModal) closeAddLeaveModal();
-});
-dom.leavePersonSelect.addEventListener("change", () => {
-    if (isExtendSickMode) exitExtendSickUI();
-    checkSelectedLeaveWarning();
-});
-dom.leaveTypeSelect.addEventListener("change", () => {
-    const leaveType = dom.leaveTypeSelect.value;
-    if (isExtendSickMode && leaveType !== "Sick Leave") {
-        exitExtendSickUI();
-        checkSelectedLeaveWarning();
-    }
-    if (leaveType === "Weekend Leave" && !dom.calcLeaveDays.value) {
-        dom.calcLeaveDays.value = 2;
-    }
-    calculateLeaveDates();
-});
-dom.calcLeaveStart.addEventListener("change", calculateLeaveDates);
-dom.calcLeaveDays.addEventListener("input", calculateLeaveDates);
-dom.leaveForm.addEventListener("submit", handleLeaveFormSubmit);
-
-// Person Modal Listeners
-dom.closePersonModalBtn.addEventListener("click", closeModal);
-dom.cancelPersonBtn.addEventListener("click", closeModal);
-dom.personModal.addEventListener("click", (e) => {
-    if (e.target === dom.personModal) closeModal();
-});
-dom.status.addEventListener("change", () => toggleFormFields(true));
-dom.leaveStartDate.addEventListener("change", autoCalcEditLeaveDates);
-dom.leaveDaysInput.addEventListener("input", autoCalcEditLeaveDates);
-dom.personForm.addEventListener("submit", handlePersonFormSubmit);
-
-// Escape Key closes active modal
-document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
-    if (!dom.leaveModal.classList.contains("hidden")) closeAddLeaveModal();
-    if (!dom.personModal.classList.contains("hidden")) closeModal();
-});
+    const docId
