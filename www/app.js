@@ -274,6 +274,7 @@ async function syncFromDrive({ silent = false, force = false } = {}) {
     }
     try {
         await callDriveApi(payload, { silent });
+        await reconcileAutoTransitionsToDrive();
     } catch (err) {
         if (personnelData.length === 0) {
             dom.personnelTableBody.innerHTML = `<tr><td colspan="8" class="empty-row t-rose">Google Drive sync error: ${escapeHtml(err.message)}</td></tr>`;
@@ -284,6 +285,8 @@ async function syncFromDrive({ silent = false, force = false } = {}) {
 }
 let isReconcilingAutoUpdates = false;
 
+
+
 async function reconcileAutoTransitionsToDrive() {
     if (isReconcilingAutoUpdates || !auth.currentUser || personnelData.length === 0) return;
 
@@ -291,12 +294,22 @@ async function reconcileAutoTransitionsToDrive() {
     const updatesToPush = [];
 
     for (const p of personnelData) {
-        if (!isLeaveStatus(p.status)) continue;
-
         const state = getEffectiveState(p, todayStr);
 
-        // 1. Leave ඉවර වෙලා Auto-Return වුණ අය JSON file එකේ On Board / Temp Attached වලට update කිරීම
-        if (state.isAutoReturned) {
+        // 1. Schedule කරපු Leave එකක් පටන් ගන්න දවස (හෝ Travel Home දවස) ඇවිත් නම් JSON file එකේ status එක Leave වලට මාරු කිරීම
+        if (!isLeaveStatus(p.status) && p.scheduledLeaveType && isLeaveStatus(state.effStatus)) {
+            updatesToPush.push({
+                id: p.id,
+                data: {
+                    status: state.effStatus,
+                    scheduledLeaveType: ""
+                }
+            });
+            continue;
+        }
+
+        // 2. Leave ඉවර වෙලා Auto-Return වුණ අය JSON file එකේ On Board / Temp Attached වලට update කිරීම
+        if (isLeaveStatus(p.status) && state.isAutoReturned) {
             const restoredStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
             const payload = {
                 status: restoredStatus,
@@ -306,7 +319,8 @@ async function reconcileAutoTransitionsToDrive() {
                 leaveStartDate: "",
                 leaveDays: "",
                 travelingDate: "",
-                preLeaveStatus: ""
+                preLeaveStatus: "",
+                scheduledLeaveType: ""
             };
 
             if (restoredStatus !== "Temp Attached") {
@@ -339,7 +353,6 @@ function handleVisibilitySync() {
         syncFromDrive({ silent: true });
     }
 }
-
 function handleOnlineSync() {
     if (auth.currentUser) {
         syncFromDrive({ silent: true });
@@ -499,56 +512,66 @@ function getEffectiveState(p, refDate) {
     let isSickReportToday = false;
     let isWeekendReportToday = false;
 
-    const travelHome = getTravelHomeDate(p);
-    const leaveEnd = getLeaveEndDate(p);
-    const travelShip = getTravelShipDate(p);
-    const sickReturnDate = p.status === "Sick Leave" ? getNonTravelReturnDate(p) : "";
-    const weekendReturnDate = p.status === "Weekend Leave" ? getNonTravelReturnDate(p) : "";
-    const weekendDepartDate = getWeekendDepartDate(p);
-    const leaveDaysNum = parseInt(p.leaveDays, 10) || 0;
+    const targetLeaveType = isLeaveStatus(p.status) ? p.status : (p.scheduledLeaveType || "");
+    const isPreScheduledRecord = !isLeaveStatus(p.status) && isLeaveStatus(targetLeaveType);
+    const tempP = isPreScheduledRecord ? { ...p, status: targetLeaveType } : p;
 
-    if (p.status === "On Leave") {
+    const travelHome = getTravelHomeDate(tempP);
+    const leaveEnd = getLeaveEndDate(tempP);
+    const travelShip = getTravelShipDate(tempP);
+    const sickReturnDate = targetLeaveType === "Sick Leave" ? getNonTravelReturnDate(tempP) : "";
+    const weekendReturnDate = targetLeaveType === "Weekend Leave" ? getNonTravelReturnDate(tempP) : "";
+    const weekendDepartDate = getWeekendDepartDate(tempP);
+    const leaveDaysNum = parseInt(tempP.leaveDays, 10) || 0;
+
+    if (targetLeaveType === "On Leave") {
         if (travelHome && refDate < travelHome) {
-            effStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+            effStatus = isPreScheduledRecord ? (p.status || "On Board") : (p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board");
             isScheduledLeave = true;
             scheduledLeaveType = "On Leave";
         } else if (travelShip && refDate > travelShip) {
-            effStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+            effStatus = isPreScheduledRecord ? (p.status || "On Board") : (p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board");
             effLastReturned = leaveEnd || p.lastReturnedDate || "";
             effDeduction = 0;
             isAutoReturned = true;
+        } else if (isPreScheduledRecord) {
+            effStatus = "On Leave";
         }
-    } else if (p.status === "Days Leave") {
+    } else if (targetLeaveType === "Days Leave") {
         if (travelHome && refDate < travelHome) {
-            effStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+            effStatus = isPreScheduledRecord ? (p.status || "On Board") : (p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board");
             isScheduledLeave = true;
             scheduledLeaveType = "Days Leave";
         } else if (travelShip && refDate > travelShip) {
-            effStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+            effStatus = isPreScheduledRecord ? (p.status || "On Board") : (p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board");
             effLastReturned = p.lastReturnedDate || "";
             effDeduction += 1;
             isAutoReturned = true;
+        } else if (isPreScheduledRecord) {
+            effStatus = "Days Leave";
         }
-    } else if (p.status === "Sick Leave") {
-        if (p.leaveStartDate && refDate < p.leaveStartDate) {
-            effStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+    } else if (targetLeaveType === "Sick Leave") {
+        if (tempP.leaveStartDate && refDate < tempP.leaveStartDate) {
+            effStatus = isPreScheduledRecord ? (p.status || "On Board") : (p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board");
             isScheduledLeave = true;
             scheduledLeaveType = "Sick Leave";
         } else if (leaveEnd && refDate > leaveEnd) {
-            effStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+            effStatus = isPreScheduledRecord ? (p.status || "On Board") : (p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board");
             effLastReturned = p.lastReturnedDate || "";
             isAutoReturned = true;
             if (sickReturnDate && refDate === sickReturnDate) {
                 isSickReportToday = true;
             }
+        } else if (isPreScheduledRecord) {
+            effStatus = "Sick Leave";
         }
-    } else if (p.status === "Weekend Leave") {
-        if (p.leaveStartDate && refDate < p.leaveStartDate) {
-            effStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+    } else if (targetLeaveType === "Weekend Leave") {
+        if (tempP.leaveStartDate && refDate < tempP.leaveStartDate) {
+            effStatus = isPreScheduledRecord ? (p.status || "On Board") : (p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board");
             isScheduledLeave = true;
             scheduledLeaveType = "Weekend Leave";
         } else if (leaveEnd && refDate > leaveEnd) {
-            effStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+            effStatus = isPreScheduledRecord ? (p.status || "On Board") : (p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board");
             effLastReturned = p.lastReturnedDate || "";
             if (leaveDaysNum >= 3) {
                 effDeduction += 1;
@@ -557,6 +580,8 @@ function getEffectiveState(p, refDate) {
             if (weekendReturnDate && refDate === weekendReturnDate) {
                 isWeekendReportToday = true;
             }
+        } else if (isPreScheduledRecord) {
+            effStatus = "Weekend Leave";
         }
     }
 
@@ -1191,25 +1216,34 @@ async function handleLeaveFormSubmit(e) {
     dom.saveLeaveBtn.disabled = true;
     dom.saveLeaveBtn.textContent = "Saving...";
 
-    try {
+  try {
+        const travelHomeVal = isTravelLeave ? addDaysToDateStr(startStr, -1) : "";
+        const travelShipVal = isTravelLeave ? addDaysToDateStr(startStr, days) : "";
+        const effectiveStartForStatus = isTravelLeave ? travelHomeVal : startStr;
+        const isFutureSchedule = effectiveStartForStatus > todayStr;
+
+        let basePreLeave = "On Board";
+        if (person) {
+            const todayState = getEffectiveState(person, todayStr);
+            if (todayState.effStatus === "Temp Attached") {
+                basePreLeave = "Temp Attached";
+            } else if (isLeaveStatus(todayState.effStatus)) {
+                basePreLeave = person.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+            }
+        }
+
         const updatePayload = {
-            status: leaveType,
-            travelHomeDate: isTravelLeave ? addDaysToDateStr(startStr, -1) : "",
+            status: isFutureSchedule ? basePreLeave : leaveType,
+            scheduledLeaveType: isFutureSchedule ? leaveType : "",
+            travelHomeDate: travelHomeVal,
             leaveStartDate: startStr,
             leaveDays: days,
-            travelingDate: isTravelLeave ? addDaysToDateStr(startStr, days) : ""
+            travelingDate: travelShipVal,
+            preLeaveStatus: basePreLeave
         };
 
         if (person) {
             const todayState = getEffectiveState(person, todayStr);
-            if (todayState.effStatus === "Temp Attached") {
-                updatePayload.preLeaveStatus = "Temp Attached";
-            } else if (isLeaveStatus(todayState.effStatus)) {
-                updatePayload.preLeaveStatus = person.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
-            } else {
-                updatePayload.preLeaveStatus = "On Board";
-            }
-
             if (todayState.isAutoReturned) {
                 if (todayState.effLastReturned) {
                     updatePayload.lastReturnedDate = todayState.effLastReturned;
@@ -1234,6 +1268,8 @@ async function handleLeaveFormSubmit(e) {
                 }
             }
         }
+
+       
 
         await callDriveApi({ action: "update", id: personId, data: updatePayload });
         resetAllFilters();
@@ -1463,6 +1499,7 @@ async function handlePersonFormSubmit(e) {
         rank: rankVal,
         fullName,
         status,
+        scheduledLeaveType: "",
         travelHomeDate: isTravelLeave ? travelHome : "",
         leaveStartDate: isAnyLeave ? leaveStart : "",
         leaveDays: (isAnyLeave && !isNaN(leaveDaysNum) && leaveDaysNum >= 1) ? leaveDaysNum : "",
