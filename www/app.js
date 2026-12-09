@@ -1,12 +1,19 @@
 import {
     auth,
+    db,
     signInWithEmailAndPassword,
     signOut,
-    onAuthStateChanged
+    onAuthStateChanged,
+    collection,
+    doc,
+    addDoc,
+    updateDoc,
+    deleteDoc,
+    onSnapshot,
+    writeBatch
 } from "./firebase.js";
 
-const DRIVE_API_URL = "https://script.google.com/macros/s/AKfycbzaJwkzIznlfTanImn11sT8ylUTwzI4ZICVKfiGeQGOXBpI0HlPH-alnKQV__JUPydtbg/exec";
-const LOCAL_CACHE_KEY = "slns_ranarisi_hardline_cache_v1";
+const COLLECTION_NAME = "personnel";
 
 const RANK_SENIORITY = [
     "ADM", "VADM", "RADM", "CMDE", "CAPT", "CDR", "LCDR", "LT", "SLT", "ASLT", "MID", "OCDT", "OC",
@@ -136,158 +143,120 @@ const dom = {
 let personnelData = [];
 let enrichedCache = [];
 let currentDayCategoryFilter = "ALL";
-let currentDbVersion = null;
-let autoRefreshTimer = null;
-let activeRequests = 0;
-let foregroundRequests = 0;
-let latestRequestSeq = 0;
-let latestWriteSeq = 0;
+let unsubscribeFirestore = null;
+let midnightCheckTimer = null;
 let isExtendSickMode = false;
-
-// =========================================
-// Local Cache & Sync UI Helpers
-// =========================================
-function saveLocalCache(records, version) {
-    try {
-        localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify({ records, version }));
-    } catch (_) {}
-}
-
-function loadLocalCache() {
-    try {
-        const raw = localStorage.getItem(LOCAL_CACHE_KEY);
-        if (!raw) return false;
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed.records) && parsed.records.length > 0) {
-            personnelData = sortPersonnelList(parsed.records);
-            currentDbVersion = parsed.version || null;
-            recomputeAndRender();
-            return true;
-        }
-    } catch (_) {}
-    return false;
-}
-
-function setSyncUI(syncing, statusNote = "") {
-    if (!dom.syncDriveBtn) return;
-    dom.syncDriveBtn.disabled = syncing;
-    dom.syncDriveBtn.classList.toggle("is-syncing", syncing);
-    if (syncing) {
-        dom.syncDriveBtn.title = "Syncing with SLNS_RANARISI_HARDLINE_DB.json...";
-    } else if (statusNote) {
-        dom.syncDriveBtn.title = statusNote;
-    }
-}
-
-// =========================================
-// Google Drive Apps Script API Client (Smart Version Check)
-// =========================================
-async function callDriveApi(payload, { silent = false } = {}) {
-    if (!auth.currentUser) throw new Error("User not signed in.");
-
-    const seq = ++latestRequestSeq;
-    const isWrite = payload.action !== "list";
-    if (isWrite) latestWriteSeq = seq;
-
- activeRequests++;
-    if (!silent) {
-        callDriveApi._fg = (callDriveApi._fg || 0) + 1;
-        setSyncUI(true);
-    }
-
-    try {
-        const token = await auth.currentUser.getIdToken();
-        const resp = await fetch(DRIVE_API_URL, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify({ ...payload, token })
-        });
-        if (!resp.ok) {
-            throw new Error(`HTTP ${resp.status}: Server error`);
-        }
-
-        const rawText = await resp.text();
-        let result;
-        try {
-            result = JSON.parse(rawText);
-        } catch (_) {
-            throw new Error("Invalid response received from Google Apps Script.");
-        }
-
-        if (!result.ok) {
-            throw new Error(result.error || "Google Drive API Error");
-        }
-
-        // Ignore stale background list response if a newer write already started
-        if (!isWrite && seq < latestWriteSeq) {
-            return result;
-        }
-
-        if (result.version) {
-            currentDbVersion = result.version;
-        }
-
-        if (result.changed !== false && Array.isArray(result.records)) {
-            // Safety Guard: Delete නොවන request එකකදී server එකෙන් 0 records ආවොත් local data මකන්න එපා
-            if (payload.action !== "delete" && result.records.length === 0 && personnelData.length > 0) {
-                console.warn("Blocked empty records overwrite from server.");
-            } else {
-                personnelData = sortPersonnelList(result.records);
-                saveLocalCache(personnelData, currentDbVersion);
-                recomputeAndRender();
-            }
-        } else if (isWrite) {
-            await syncFromDrive({ silent: true, force: true });
-        }
-
-        const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-        if ((callDriveApi._fg || 0) <= (silent ? 0 : 1)) {
-            setSyncUI(false, `Synced with SLNS_RANARISI_HARDLINE_DB.json at ${timeStr}`);
-        }
-        return result;
-    } catch (err) {
-        console.error("Drive API Error:", err);
-        if ((callDriveApi._fg || 0) <= (silent ? 0 : 1)) {
-            setSyncUI(false, `Sync failed (showing cached data): ${err.message}`);
-        }
-        if (!silent) {
-            throw err;
-        }
-        return null;
-    } finally {
-        activeRequests = Math.max(0, activeRequests - 1);
-        if (!silent) {
-            callDriveApi._fg = Math.max(0, (callDriveApi._fg || 0) - 1);
-            if (callDriveApi._fg === 0) {
-                dom.syncDriveBtn?.classList.remove("is-syncing");
-                if (dom.syncDriveBtn) dom.syncDriveBtn.disabled = false;
-            }
-        }
-    }
-}
-
-async function syncFromDrive({ silent = false, force = false } = {}) {
-    if (activeRequests > 0 && silent) return;
-    const payload = { action: "list" };
-    if (!force && currentDbVersion) {
-        payload.clientVersion = currentDbVersion;
-    }
-    try {
-        await callDriveApi(payload, { silent });
-        await reconcileAutoTransitionsToDrive();
-    } catch (err) {
-        if (personnelData.length === 0) {
-            dom.personnelTableBody.innerHTML = `<tr><td colspan="8" class="empty-row t-rose">Google Drive sync error: ${escapeHtml(err.message)}</td></tr>`;
-        } else {
-            alert("Google Drive sync failed (showing last cached data): " + err.message);
-        }
-    }
-}
 let isReconcilingAutoUpdates = false;
+let lastKnownTodayStr = "";
 
+// =========================================
+// Sync Status Indicator (Cloud / Offline)
+// =========================================
+function setSyncIndicator(state, note = "") {
+    if (!dom.syncDriveBtn) return;
+    dom.syncDriveBtn.classList.toggle("is-syncing", state === "syncing");
+    if (state === "syncing") {
+        dom.syncDriveBtn.title = "Syncing with Firebase Cloud...";
+    } else if (state === "offline") {
+        dom.syncDriveBtn.title = note || "Offline / Weak Signal — Saved locally, will auto-sync when online";
+    } else {
+        const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+        dom.syncDriveBtn.title = note || `Firebase Realtime Synced (${timeStr})`;
+    }
+}
 
+// =========================================
+// Firebase Realtime Listener & Auto-Reconcile
+// =========================================
+function startFirestoreRealtimeSync() {
+    stopFirestoreRealtimeSync();
+    setSyncIndicator("syncing");
+    lastKnownTodayStr = getLocalTodayStr();
 
-async function reconcileAutoTransitionsToDrive() {
+    const colRef = collection(db, COLLECTION_NAME);
+
+    // includeMetadataChanges: true නිසා offline cache එකෙන් ඉක්මනට load වෙනවා + sync status එක පෙන්නනවා
+    unsubscribeFirestore = onSnapshot(
+        colRef,
+        { includeMetadataChanges: true },
+        (snapshot) => {
+            const records = [];
+            snapshot.forEach((docSnap) => {
+                records.push({ id: docSnap.id, ...docSnap.data() });
+            });
+
+            personnelData = sortPersonnelList(records);
+            recomputeAndRender();
+
+            if (snapshot.metadata.fromCache && !navigator.onLine) {
+                setSyncIndicator("offline");
+            } else if (snapshot.metadata.hasPendingWrites) {
+                setSyncIndicator("syncing", "Saving pending offline changes to cloud...");
+            } else {
+                setSyncIndicator("synced");
+            }
+
+            // App open වුණ ගමන් හෝ realtime data වෙනස් වෙද්දී Auto-Return / Scheduled Leave check කිරීම
+            reconcileAutoTransitionsToFirestore();
+        },
+        (error) => {
+            console.error("Firestore Realtime Sync Error:", error);
+            setSyncIndicator("offline", `Sync error: ${error.message}`);
+            if (personnelData.length === 0) {
+                dom.personnelTableBody.innerHTML = `<tr><td colspan="8" class="empty-row t-rose">Database connection error: ${escapeHtml(error.message)}</td></tr>`;
+            }
+        }
+    );
+
+    // දවස මාරු වුණොත් (රෑ 12 පහු වුණොත්) හෝ tab එකට ආපහු ආවොත් auto-reconcile run කිරීම
+    document.addEventListener("visibilitychange", handleVisibilityCheck);
+    window.addEventListener("online", handleOnlineCheck);
+    midnightCheckTimer = setInterval(() => {
+        const currentToday = getLocalTodayStr();
+        if (currentToday !== lastKnownTodayStr) {
+            if (dom.referenceDate.value === lastKnownTodayStr) {
+                dom.referenceDate.value = currentToday;
+            }
+            lastKnownTodayStr = currentToday;
+            recomputeAndRender();
+        }
+        reconcileAutoTransitionsToFirestore();
+    }, 60000);
+}
+
+function stopFirestoreRealtimeSync() {
+    if (unsubscribeFirestore) {
+        unsubscribeFirestore();
+        unsubscribeFirestore = null;
+    }
+    document.removeEventListener("visibilitychange", handleVisibilityCheck);
+    window.removeEventListener("online", handleOnlineCheck);
+    if (midnightCheckTimer) {
+        clearInterval(midnightCheckTimer);
+        midnightCheckTimer = null;
+    }
+}
+
+function handleVisibilityCheck() {
+    if (document.visibilityState === "visible" && auth.currentUser) {
+        recomputeAndRender();
+        reconcileAutoTransitionsToFirestore();
+    }
+}
+
+function handleOnlineCheck() {
+    if (auth.currentUser) {
+        setSyncIndicator("syncing");
+        reconcileAutoTransitionsToFirestore();
+    }
+}
+
+// =========================================
+// Auto-Reconcile Transitions to Firestore
+// (1. Scheduled Leave Started -> Leave Status)
+// (2. Leave Ended + 1 Day -> On Board / Temp Attached)
+// =========================================
+async function reconcileAutoTransitionsToFirestore() {
     if (isReconcilingAutoUpdates || !auth.currentUser || personnelData.length === 0) return;
 
     const todayStr = getLocalTodayStr();
@@ -296,7 +265,7 @@ async function reconcileAutoTransitionsToDrive() {
     for (const p of personnelData) {
         const state = getEffectiveState(p, todayStr);
 
-        // 1. Schedule කරපු Leave එකක් පටන් ගන්න දවස (හෝ Travel Home දවස) ඇවිත් නම් JSON file එකේ status එක Leave වලට මාරු කිරීම
+        // 1. Schedule කරපු Leave එකක් පටන් ගන්න දවස (හෝ Travel Home දවස) ඇවිත් නම් Firestore එකේ status එක Leave වලට මාරු කිරීම
         if (!isLeaveStatus(p.status) && p.scheduledLeaveType && isLeaveStatus(state.effStatus)) {
             updatesToPush.push({
                 id: p.id,
@@ -308,7 +277,7 @@ async function reconcileAutoTransitionsToDrive() {
             continue;
         }
 
-        // 2. Leave ඉවර වෙලා Auto-Return වුණ අය JSON file එකේ On Board / Temp Attached වලට update කිරීම
+        // 2. Leave ඉවර වෙලා Auto-Return වුණ අය Firestore එකේ On Board / Temp Attached වලට update කිරීම
         if (isLeaveStatus(p.status) && state.isAutoReturned) {
             const restoredStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
             const payload = {
@@ -336,48 +305,20 @@ async function reconcileAutoTransitionsToDrive() {
 
     isReconcilingAutoUpdates = true;
     try {
-        for (const item of updatesToPush) {
-            await callDriveApi(
-                { action: "update", id: item.id, data: item.data },
-                { silent: true }
-            );
+        // ඔක්කොම updates එකම Batch එකකින් Firebase එකට write කිරීම (වේගවත් + Data usage අඩුයි)
+        const CHUNK_SIZE = 450;
+        for (let i = 0; i < updatesToPush.length; i += CHUNK_SIZE) {
+            const batch = writeBatch(db);
+            const chunk = updatesToPush.slice(i, i + CHUNK_SIZE);
+            for (const item of chunk) {
+                batch.update(doc(db, COLLECTION_NAME, item.id), item.data);
+            }
+            await batch.commit();
         }
     } catch (err) {
-        console.warn("Auto-reconcile to Drive failed:", err);
+        console.warn("Auto-reconcile to Firestore failed:", err);
     } finally {
         isReconcilingAutoUpdates = false;
-    }
-}
-function handleVisibilitySync() {
-    if (document.visibilityState === "visible" && auth.currentUser) {
-        syncFromDrive({ silent: true });
-    }
-}
-function handleOnlineSync() {
-    if (auth.currentUser) {
-        syncFromDrive({ silent: true });
-    }
-}
-
-function startAutoSync() {
-    stopAutoSync();
-    const hasCached = loadLocalCache();
-    syncFromDrive({ silent: hasCached, force: true });
-    document.addEventListener("visibilitychange", handleVisibilitySync);
-    window.addEventListener("online", handleOnlineSync);
-    autoRefreshTimer = setInterval(() => {
-        if (document.visibilityState === "visible" && auth.currentUser) {
-            syncFromDrive({ silent: true });
-        }
-    }, 10000);
-}
-
-function stopAutoSync() {
-    document.removeEventListener("visibilitychange", handleVisibilitySync);
-    window.removeEventListener("online", handleOnlineSync);
-    if (autoRefreshTimer) {
-        clearInterval(autoRefreshTimer);
-        autoRefreshTimer = null;
     }
 }
 
@@ -1216,7 +1157,7 @@ async function handleLeaveFormSubmit(e) {
     dom.saveLeaveBtn.disabled = true;
     dom.saveLeaveBtn.textContent = "Saving...";
 
-  try {
+    try {
         const travelHomeVal = isTravelLeave ? addDaysToDateStr(startStr, -1) : "";
         const travelShipVal = isTravelLeave ? addDaysToDateStr(startStr, days) : "";
         const effectiveStartForStatus = isTravelLeave ? travelHomeVal : startStr;
@@ -1269,9 +1210,7 @@ async function handleLeaveFormSubmit(e) {
             }
         }
 
-       
-
-        await callDriveApi({ action: "update", id: personId, data: updatePayload });
+        await updateDoc(doc(db, COLLECTION_NAME, personId), updatePayload);
         resetAllFilters();
         closeAddLeaveModal();
     } catch (err) {
@@ -1282,6 +1221,7 @@ async function handleLeaveFormSubmit(e) {
         dom.saveLeaveBtn.textContent = "Confirm & Save Leave";
     }
 }
+
 // =========================================
 // Add / Edit Personnel Modal
 // =========================================
@@ -1514,9 +1454,12 @@ async function handlePersonFormSubmit(e) {
     dom.savePersonBtn.disabled = true;
     dom.savePersonBtn.textContent = "Saving...";
 
-  try {
-        if (docId) await callDriveApi({ action: "update", id: docId, data });
-        else await callDriveApi({ action: "add", data });
+    try {
+        if (docId) {
+            await updateDoc(doc(db, COLLECTION_NAME, docId), data);
+        } else {
+            await addDoc(collection(db, COLLECTION_NAME), data);
+        }
         resetAllFilters();
         closeModal();
     } catch (err) {
@@ -1550,7 +1493,8 @@ async function markReturned(id, leaveEndDate) {
         leaveStartDate: "",
         leaveDays: "",
         travelingDate: "",
-        preLeaveStatus: ""
+        preLeaveStatus: "",
+        scheduledLeaveType: ""
     };
     if (restoredStatus !== "Temp Attached") {
         payload.attachedBase = "";
@@ -1558,7 +1502,7 @@ async function markReturned(id, leaveEndDate) {
     }
 
     try {
-        await callDriveApi({ action: "update", id, data: payload });
+        await updateDoc(doc(db, COLLECTION_NAME, id), payload);
     } catch (err) {
         console.error("Mark Returned Error:", err);
         alert("Failed to update return status: " + err.message);
@@ -1586,7 +1530,8 @@ async function markDaysReturned(id) {
         leaveStartDate: "",
         leaveDays: "",
         travelingDate: "",
-        preLeaveStatus: ""
+        preLeaveStatus: "",
+        scheduledLeaveType: ""
     };
     if (restoredStatus !== "Temp Attached") {
         payload.attachedBase = "";
@@ -1594,7 +1539,7 @@ async function markDaysReturned(id) {
     }
 
     try {
-        await callDriveApi({ action: "update", id, data: payload });
+        await updateDoc(doc(db, COLLECTION_NAME, id), payload);
     } catch (err) {
         console.error("Mark Days Returned Error:", err);
         alert("Failed to update days leave return status: " + err.message);
@@ -1613,17 +1558,14 @@ async function confirmSickReturned(id) {
     }
 
     try {
-        await callDriveApi({
-            action: "update",
-            id,
-            data: {
-                status: restoredStatus,
-                travelHomeDate: "",
-                leaveStartDate: "",
-                leaveDays: "",
-                travelingDate: "",
-                preLeaveStatus: ""
-            }
+        await updateDoc(doc(db, COLLECTION_NAME, id), {
+            status: restoredStatus,
+            travelHomeDate: "",
+            leaveStartDate: "",
+            leaveDays: "",
+            travelingDate: "",
+            preLeaveStatus: "",
+            scheduledLeaveType: ""
         });
     } catch (err) {
         console.error("Confirm Sick Return Error:", err);
@@ -1649,18 +1591,15 @@ async function confirmWeekendReturned(id) {
     }
 
     try {
-        await callDriveApi({
-            action: "update",
-            id,
-            data: {
-                status: restoredStatus,
-                weekendDeductionDays: newTotalDeduct,
-                travelHomeDate: "",
-                leaveStartDate: "",
-                leaveDays: "",
-                travelingDate: "",
-                preLeaveStatus: ""
-            }
+        await updateDoc(doc(db, COLLECTION_NAME, id), {
+            status: restoredStatus,
+            weekendDeductionDays: newTotalDeduct,
+            travelHomeDate: "",
+            leaveStartDate: "",
+            leaveDays: "",
+            travelingDate: "",
+            preLeaveStatus: "",
+            scheduledLeaveType: ""
         });
     } catch (err) {
         console.error("Confirm Weekend Return Error:", err);
@@ -1671,7 +1610,7 @@ async function confirmWeekendReturned(id) {
 async function deletePerson(id) {
     if (!confirm("Are you sure you want to delete this record?")) return;
     try {
-        await callDriveApi({ action: "delete", id });
+        await deleteDoc(doc(db, COLLECTION_NAME, id));
     } catch (err) {
         console.error("Delete Record Error:", err);
         alert("Failed to delete record: " + err.message);
@@ -1679,7 +1618,7 @@ async function deletePerson(id) {
 }
 
 // =========================================
-// JSON & CSV Import / Export
+// JSON & CSV Import / Export (Batch Upload)
 // =========================================
 function parseCSVLine(line) {
     const out = [];
@@ -1712,6 +1651,7 @@ async function handleCSVImport(event) {
                 rank: (r.rank || "").trim().toUpperCase(),
                 fullName: (r.fullName || "").trim().toUpperCase(),
                 status: r.status || "On Board",
+                scheduledLeaveType: r.scheduledLeaveType || "",
                 lastReturnedDate: r.lastReturnedDate || "",
                 leaveStartDate: r.leaveStartDate || "",
                 leaveDays: r.leaveDays || "",
@@ -1759,6 +1699,7 @@ async function handleCSVImport(event) {
                     rank: (cols[1] || "").toUpperCase(),
                     fullName: (cols[2] || "").toUpperCase(),
                     status,
+                    scheduledLeaveType: "",
                     lastReturnedDate: (status === "On Board" || status === "Temp Attached") ? (cols[4] || "") : "",
                     leaveStartDate: isAnyLeave ? leaveStart : "",
                     leaveDays: (isAnyLeave && !isNaN(leaveDaysNum) && leaveDaysNum >= 1) ? leaveDaysNum : "",
@@ -1776,18 +1717,41 @@ async function handleCSVImport(event) {
             alert("No valid personnel records found in file.");
             return;
         }
-        if (!confirm(`Import ${records.length} personnel records into Google Drive?\n(Existing Official Numbers will be skipped.)`)) {
+
+        const existingOffNos = new Set(
+            personnelData.map(p => (p.officialNo || "").trim().toUpperCase())
+        );
+        const newRecords = records.filter(r => !existingOffNos.has(r.officialNo));
+
+        if (newRecords.length === 0) {
+            alert("All records in this file already exist in Firebase (matched by Official Number).");
             return;
         }
 
-        const res = await callDriveApi({ action: "bulkImport", records });
-        if (res) {
-            alert(`Import complete! Added ${res.added} new records to Google Drive.`);
+        if (!confirm(`Import ${newRecords.length} new personnel records into Firebase Firestore?\n(${records.length - newRecords.length} existing Official Numbers will be skipped.)`)) {
+            return;
         }
+
+        setSyncIndicator("syncing");
+        const colRef = collection(db, COLLECTION_NAME);
+        const CHUNK_SIZE = 450;
+
+        for (let i = 0; i < newRecords.length; i += CHUNK_SIZE) {
+            const batch = writeBatch(db);
+            const chunk = newRecords.slice(i, i + CHUNK_SIZE);
+            for (const rec of chunk) {
+                const newDocRef = doc(colRef);
+                batch.set(newDocRef, rec);
+            }
+            await batch.commit();
+        }
+
+        alert(`Import complete! Added ${newRecords.length} new records to Firebase.`);
     } catch (err) {
         console.error("Import Error:", err);
         alert("Import failed: " + err.message);
     } finally {
+        setSyncIndicator("synced");
         event.target.value = "";
     }
 }
@@ -1870,21 +1834,19 @@ function exportToCSV() {
 }
 
 // =========================================
-// Auth & Google Drive Sync Lifecycle
+// Auth & Firebase Lifecycle
 // =========================================
 onAuthStateChanged(auth, (user) => {
     dom.authLoader.classList.add("hidden");
     if (user) {
         dom.loginScreen.classList.add("hidden");
         dom.appContainer.classList.remove("hidden");
-        startAutoSync();
+        startFirestoreRealtimeSync();
     } else {
-        stopAutoSync();
-        localStorage.removeItem(LOCAL_CACHE_KEY);
+        stopFirestoreRealtimeSync();
         personnelData = [];
         enrichedCache = [];
         currentDayCategoryFilter = "ALL";
-        currentDbVersion = null;
         isExtendSickMode = false;
 
         dom.loginForm.reset();
@@ -1934,7 +1896,11 @@ dom.referenceDate.addEventListener("change", () => {
 dom.addLeaveBtn.addEventListener("click", openAddLeaveModal);
 dom.addPersonnelBtn.addEventListener("click", openModal);
 if (dom.syncDriveBtn) {
-    dom.syncDriveBtn.addEventListener("click", () => syncFromDrive({ force: true }));
+    dom.syncDriveBtn.addEventListener("click", () => {
+        recomputeAndRender();
+        reconcileAutoTransitionsToFirestore();
+        setSyncIndicator("synced");
+    });
 }
 if (dom.importCsvBtn && dom.csvFileInput) {
     dom.importCsvBtn.addEventListener("click", () => dom.csvFileInput.click());
