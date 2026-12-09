@@ -282,7 +282,58 @@ async function syncFromDrive({ silent = false, force = false } = {}) {
         }
     }
 }
+let isReconcilingAutoUpdates = false;
 
+async function reconcileAutoTransitionsToDrive() {
+    if (isReconcilingAutoUpdates || !auth.currentUser || personnelData.length === 0) return;
+
+    const todayStr = getLocalTodayStr();
+    const updatesToPush = [];
+
+    for (const p of personnelData) {
+        if (!isLeaveStatus(p.status)) continue;
+
+        const state = getEffectiveState(p, todayStr);
+
+        // 1. Leave ඉවර වෙලා Auto-Return වුණ අය JSON file එකේ On Board / Temp Attached වලට update කිරීම
+        if (state.isAutoReturned) {
+            const restoredStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+            const payload = {
+                status: restoredStatus,
+                lastReturnedDate: state.effLastReturned || p.lastReturnedDate || "",
+                weekendDeductionDays: state.effDeduction,
+                travelHomeDate: "",
+                leaveStartDate: "",
+                leaveDays: "",
+                travelingDate: "",
+                preLeaveStatus: ""
+            };
+
+            if (restoredStatus !== "Temp Attached") {
+                payload.attachedBase = "";
+                payload.attachDate = "";
+            }
+
+            updatesToPush.push({ id: p.id, data: payload });
+        }
+    }
+
+    if (updatesToPush.length === 0) return;
+
+    isReconcilingAutoUpdates = true;
+    try {
+        for (const item of updatesToPush) {
+            await callDriveApi(
+                { action: "update", id: item.id, data: item.data },
+                { silent: true }
+            );
+        }
+    } catch (err) {
+        console.warn("Auto-reconcile to Drive failed:", err);
+    } finally {
+        isReconcilingAutoUpdates = false;
+    }
+}
 function handleVisibilitySync() {
     if (document.visibilityState === "visible" && auth.currentUser) {
         syncFromDrive({ silent: true });
