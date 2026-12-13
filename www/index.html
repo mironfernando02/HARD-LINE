@@ -8,7 +8,7 @@
 </head>
 <body>
 
-    <!-- Lightweight Inline SVG Icon Sprite (Zero External Font CDN) -->
+    <!-- Lightweight Inline SVG Icon Sprite -->
     <svg class="hidden" aria-hidden="true">
         <symbol id="icon-sync" viewBox="0 0 24 24">
             <polyline points="23 4 23 10 17 10"></polyline>
@@ -122,6 +122,22 @@
             <line x1="12" y1="16" x2="12" y2="12"></line>
             <line x1="12" y1="8" x2="12.01" y2="8"></line>
         </symbol>
+        <symbol id="icon-grid" viewBox="0 0 24 24">
+            <rect x="3" y="3" width="7" height="7"></rect>
+            <rect x="14" y="3" width="7" height="7"></rect>
+            <rect x="14" y="14" width="7" height="7"></rect>
+            <rect x="3" y="14" width="7" height="7"></rect>
+        </symbol>
+        <symbol id="icon-settings" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </symbol>
+        <symbol id="icon-chevron-left" viewBox="0 0 24 24">
+            <polyline points="15 18 9 12 15 6"></polyline>
+        </symbol>
+        <symbol id="icon-chevron-right" viewBox="0 0 24 24">
+            <polyline points="9 18 15 12 9 6"></polyline>
+        </symbol>
     </svg>
 
     <!-- Auth Verification Loader -->
@@ -181,14 +197,21 @@
                         <label for="referenceDate">Reference Date</label>
                         <input type="date" id="referenceDate" class="ref-date-input">
                     </div>
+                    <button type="button" id="toggleMonthlyViewBtn" class="btn btn-purple" title="Toggle Monthly Timeline View">
+                        <svg class="svg-icon svg-sm"><use href="#icon-calendar"></use></svg>
+                        <span id="toggleMonthlyViewLabel">Monthly View</span>
+                    </button>
                     <button type="button" id="addLeaveBtn" class="btn btn-danger">
                         <svg class="svg-icon svg-sm"><use href="#icon-suitcase"></use></svg> Add Leave
                     </button>
                     <button type="button" id="addPersonnelBtn" class="btn btn-primary">
                         <svg class="svg-icon svg-sm"><use href="#icon-user-plus"></use></svg> Add Personnel
                     </button>
-                    <button type="button" id="syncDriveBtn" class="btn btn-secondary" title="Sync from Google Drive" aria-label="Sync">
+                    <button type="button" id="syncDriveBtn" class="btn btn-secondary" title="Sync Cloud & Archive" aria-label="Sync">
                         <svg class="svg-icon svg-sm"><use href="#icon-sync"></use></svg>
+                    </button>
+                    <button type="button" id="settingsBtn" class="btn btn-outline" title="Drive Archive Settings" aria-label="Settings">
+                        <svg class="svg-icon svg-sm"><use href="#icon-settings"></use></svg>
                     </button>
                     <button type="button" id="importCsvBtn" class="btn btn-cyan" title="Import JSON / CSV">
                         <svg class="svg-icon svg-sm"><use href="#icon-upload"></use></svg> Import
@@ -207,8 +230,10 @@
             </div>
         </header>
 
-        <!-- Main Content -->
-        <main class="main-content">
+        <!-- =========================================
+             VIEW 1: DASHBOARD VIEW
+             ========================================= -->
+        <main id="dashboardView" class="main-content">
 
             <!-- Alert Banner: Traveling / Reporting to Ship Today -->
             <section id="travelAlertSection" class="alert-banner hidden">
@@ -377,6 +402,220 @@
                 </div>
             </section>
         </main>
+
+        <!-- =========================================
+             VIEW 2: MONTHLY TIMELINE / GANTT VIEW
+             ========================================= -->
+        <main id="monthlyView" class="main-content hidden">
+            <section class="navy-card card-pad">
+                <div class="mv-header">
+                    <div class="mv-title-group">
+                        <h2 class="section-title">
+                            <svg class="svg-icon svg-md t-purple"><use href="#icon-calendar"></use></svg>
+                            Monthly Leave &amp; Temp Draft Timeline
+                        </h2>
+                        <p class="section-sub">Click any colored bar to Edit / Extend / Delete, or click any empty date cell to Schedule Leave / Temp Draft.</p>
+                    </div>
+
+                    <div class="mv-controls no-print">
+                        <div class="mv-month-nav">
+                            <button type="button" id="mvPrevMonthBtn" class="btn btn-sm btn-secondary" title="Previous Month">
+                                <svg class="svg-icon svg-sm"><use href="#icon-chevron-left"></use></svg>
+                            </button>
+                            <input type="month" id="mvMonthPicker" class="ref-date-input mv-month-input" aria-label="Select Month">
+                            <button type="button" id="mvNextMonthBtn" class="btn btn-sm btn-secondary" title="Next Month">
+                                <svg class="svg-icon svg-sm"><use href="#icon-chevron-right"></use></svg>
+                            </button>
+                            <button type="button" id="mvTodayMonthBtn" class="btn btn-sm btn-outline">Current</button>
+                        </div>
+
+                        <select id="mvTypeFilter" class="filter-select" aria-label="Filter Monthly View">
+                            <option value="ALL">All Personnel</option>
+                            <option value="ACTIVE_IN_MONTH">With Leave / Draft in Month</option>
+                            <option value="On Leave">Normal Leave Only</option>
+                            <option value="Days Leave">Days Leave Only</option>
+                            <option value="Weekend Leave">Weekend Leave Only</option>
+                            <option value="Sick Leave">Sick Leave Only</option>
+                            <option value="Temp Attached">Temp Draft Only</option>
+                        </select>
+
+                        <input type="text" id="mvSearchInput" placeholder="Search Name / Official No..." class="filter-search">
+                    </div>
+                </div>
+
+                <!-- Color Legend & Archive Status -->
+                <div class="mv-legend-bar">
+                    <div class="mv-legend-items">
+                        <span class="mv-legend"><i class="mv-swatch swatch-leave"></i> Normal Leave</span>
+                        <span class="mv-legend"><i class="mv-swatch swatch-travel"></i> Traveling (Home/Ship)</span>
+                        <span class="mv-legend"><i class="mv-swatch swatch-draft"></i> Temp Draft</span>
+                        <span class="mv-legend"><i class="mv-swatch swatch-days"></i> Days Leave</span>
+                        <span class="mv-legend"><i class="mv-swatch swatch-weekend"></i> Weekend Leave</span>
+                        <span class="mv-legend"><i class="mv-swatch swatch-sick"></i> Sick Leave</span>
+                    </div>
+                    <div id="mvSourceBadge" class="mv-source-badge">Live + 2M Firebase</div>
+                </div>
+
+                <!-- Gantt Grid Container -->
+                <div class="mv-grid-wrap">
+                    <table class="mv-table" id="mvTimelineTable">
+                        <thead id="mvTimelineHead"></thead>
+                        <tbody id="mvTimelineBody">
+                            <tr><td class="empty-row">Loading monthly timeline...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- =========================================
+         MODAL: QUICK-EDIT / ADD FROM MONTHLY VIEW
+         ========================================= -->
+    <div id="quickEditModal" class="modal-backdrop hidden no-print">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3 id="qeModalTitle">
+                    <svg class="svg-icon svg-md t-amber"><use href="#icon-edit"></use></svg>
+                    Quick Edit Entry
+                </h3>
+                <button type="button" id="closeQeModalBtn" class="modal-close" aria-label="Close">
+                    <svg class="svg-icon svg-md"><use href="#icon-close"></use></svg>
+                </button>
+            </div>
+            <form id="qeForm" class="modal-body">
+                <input type="hidden" id="qeMode">
+                <input type="hidden" id="qePersonId">
+                <input type="hidden" id="qeRecordId">
+                <input type="hidden" id="qeSource">
+
+                <div class="qe-person-banner">
+                    <p id="qePersonTitle" class="fw-bold t-white">-</p>
+                    <p id="qeRecordSubtitle" class="fs-xs t-muted">-</p>
+                </div>
+
+                <div class="form-group">
+                    <label for="qeEntryType" class="form-label">Entry Type *</label>
+                    <select id="qeEntryType" class="form-select fw-semi">
+                        <option value="On Leave">Normal Leave (With Travel Days)</option>
+                        <option value="Days Leave">Days Leave (1 Day • With Travel Days)</option>
+                        <option value="Weekend Leave">Weekend Leave (1630 Out – 0730 In)</option>
+                        <option value="Sick Leave">Sick Leave (No Travel Days)</option>
+                        <option value="Temp Attached">Temp Draft (Attached to Other Base)</option>
+                    </select>
+                </div>
+
+                <!-- Leave Fields -->
+                <div id="qeLeaveFields" class="form-grid-2">
+                    <div class="form-group">
+                        <label id="qeStartLabel" for="qeStartDate" class="form-label t-amber">Leave Start Date *</label>
+                        <input type="date" id="qeStartDate" class="form-input">
+                    </div>
+                    <div class="form-group">
+                        <label for="qeDaysInput" class="form-label t-amber">Number of Days *</label>
+                        <input type="number" id="qeDaysInput" min="1" class="form-input">
+                    </div>
+                </div>
+
+                <!-- Temp Draft Fields -->
+                <div id="qeDraftFields" class="form-section hidden">
+                    <div class="form-group">
+                        <label for="qeDraftBase" class="form-label t-purple">Attached Base / Ship *</label>
+                        <input type="text" id="qeDraftBase" placeholder="E.G. SLNS GEMUNU / NHQ" class="form-input uppercase">
+                    </div>
+                    <div class="form-grid-2">
+                        <div class="form-group">
+                            <label for="qeDraftStart" class="form-label t-purple">Draft Start Date *</label>
+                            <input type="date" id="qeDraftStart" class="form-input">
+                        </div>
+                        <div class="form-group">
+                            <label for="qeDraftEnd" class="form-label t-muted">Draft End Date (Optional)</label>
+                            <input type="date" id="qeDraftEnd" class="form-input">
+                        </div>
+                    </div>
+                    <p class="help-text">Leave End Date empty if still on Temp Draft (will show continuously until returned On Board).</p>
+                </div>
+
+                <!-- Calculated Date Preview -->
+                <div id="qePreviewBox" class="preview-box preview-box--compact">
+                    <div class="preview-row">
+                        <span class="t-muted">Travel to Home / Out:</span>
+                        <span id="qePrevHome" class="fw-bold t-sky">-</span>
+                    </div>
+                    <div class="preview-row">
+                        <span class="t-muted">Leave End Date:</span>
+                        <span id="qePrevEnd" class="fw-bold t-emerald">-</span>
+                    </div>
+                    <div class="preview-row">
+                        <span class="t-muted">Travel to Ship / Report:</span>
+                        <span id="qePrevShip" class="fw-bold t-amber">-</span>
+                    </div>
+                </div>
+
+                <!-- Quick Extend & Action Buttons -->
+                <div id="qeQuickExtendBar" class="qe-extend-bar hidden">
+                    <span class="fs-xs t-muted">Quick Extend:</span>
+                    <button type="button" data-extend="1" class="btn btn-xs btn-outline">+1 Day</button>
+                    <button type="button" data-extend="2" class="btn btn-xs btn-outline">+2 Days</button>
+                    <button type="button" data-extend="3" class="btn btn-xs btn-outline">+3 Days</button>
+                </div>
+
+                <div class="qe-footer-actions">
+                    <div class="qe-left-actions">
+                        <button type="button" id="qeDeleteBtn" class="btn btn-sm btn-danger hidden">
+                            <svg class="svg-icon svg-sm"><use href="#icon-trash"></use></svg> Delete
+                        </button>
+                        <button type="button" id="qeEndDraftBtn" class="btn btn-sm btn-success hidden">
+                            Return On Board Now
+                        </button>
+                    </div>
+                    <div class="qe-right-actions">
+                        <button type="button" id="cancelQeBtn" class="btn btn-secondary">Cancel</button>
+                        <button type="submit" id="saveQeBtn" class="btn btn-primary">Save Changes</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- =========================================
+         MODAL: GOOGLE DRIVE ARCHIVE SETTINGS
+         ========================================= -->
+    <div id="settingsModal" class="modal-backdrop hidden no-print">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>
+                    <svg class="svg-icon svg-md t-cyan"><use href="#icon-settings"></use></svg>
+                    Hybrid History &amp; Google Drive Archive
+                </h3>
+                <button type="button" id="closeSettingsModalBtn" class="modal-close" aria-label="Close">
+                    <svg class="svg-icon svg-md"><use href="#icon-close"></use></svg>
+                </button>
+            </div>
+            <form id="settingsForm" class="modal-body">
+                <div class="preview-box preview-box--compact preview-box--cyan">
+                    <p class="fs-xs t-cyan-soft fw-semi">Storage Policy (Active):</p>
+                    <p class="fs-xxs t-light">&bull; <b>Last 2 Months (60 Days):</b> Stored in Firebase Firestore for instant real-time loading.</p>
+                    <p class="fs-xxs t-light">&bull; <b>Older than 2 Months (Up to 24 Months):</b> Automatically archived to your Google Drive (<code>HARDLINE_ARCHIVE_24M.json</code>).</p>
+                </div>
+
+                <div class="form-group">
+                    <label for="driveScriptUrlInput" class="form-label">Google Apps Script Web App URL *</label>
+                    <input type="url" id="driveScriptUrlInput" required placeholder="https://script.google.com/macros/s/.../exec" class="form-input fs-xs mono">
+                </div>
+
+                <div class="preview-row">
+                    <button type="button" id="testDriveUrlBtn" class="btn btn-sm btn-cyan">Test Connection</button>
+                    <button type="button" id="runArchiveNowBtn" class="btn btn-sm btn-outline">Run Archive Sync Now</button>
+                </div>
+                <p id="settingsStatusMsg" class="fs-xs t-muted"></p>
+
+                <div class="modal-footer">
+                    <button type="button" id="cancelSettingsBtn" class="btn btn-secondary">Close</button>
+                    <button type="submit" id="saveSettingsBtn" class="btn btn-primary">Save URL</button>
+                </div>
+            </form>
+        </div>
     </div>
 
     <!-- Add / Extend Leave Modal -->
