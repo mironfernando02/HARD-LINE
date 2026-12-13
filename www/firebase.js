@@ -11,9 +11,14 @@ import {
     persistentMultipleTabManager,
     collection,
     doc,
+    getDoc,
+    setDoc,
     addDoc,
     updateDoc,
     deleteDoc,
+    getDocs,
+    query,
+    where,
     onSnapshot,
     writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -45,9 +50,14 @@ export {
     onAuthStateChanged,
     collection,
     doc,
+    getDoc,
+    setDoc,
     addDoc,
     updateDoc,
     deleteDoc,
+    getDocs,
+    query,
+    where,
     onSnapshot,
     writeBatch
 };
