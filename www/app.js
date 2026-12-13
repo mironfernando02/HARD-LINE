@@ -6,14 +6,24 @@ import {
     onAuthStateChanged,
     collection,
     doc,
+    getDoc,
+    setDoc,
     addDoc,
     updateDoc,
     deleteDoc,
+    getDocs,
+    query,
+    where,
     onSnapshot,
     writeBatch
 } from "./firebase.js";
 
 const COLLECTION_NAME = "personnel";
+const HISTORY_COLLECTION = "leave_history";
+const SETTINGS_COLLECTION = "app_settings";
+const SETTINGS_DOC_ID = "drive_archive";
+const DEFAULT_DRIVE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx3ZpCAqdHBvnfxq3wkMl8qRt6XWa1h_opTUuwoKjp8p4W7wvWWJPcZh8k5E94KYL_J0Q/exec";
+const FIREBASE_RETENTION_DAYS = 60; // 2 Months in Firebase
 
 const RANK_SENIORITY = [
     "ADM", "VADM", "RADM", "CMDE", "CAPT", "CDR", "LCDR", "LT", "SLT", "ASLT", "MID", "OCDT", "OC",
@@ -35,9 +45,15 @@ const dom = {
     printRefDate: document.getElementById("printRefDate"),
     referenceDate: document.getElementById("referenceDate"),
 
+    toggleMonthlyViewBtn: document.getElementById("toggleMonthlyViewBtn"),
+    toggleMonthlyViewLabel: document.getElementById("toggleMonthlyViewLabel"),
+    dashboardView: document.getElementById("dashboardView"),
+    monthlyView: document.getElementById("monthlyView"),
+
     addLeaveBtn: document.getElementById("addLeaveBtn"),
     addPersonnelBtn: document.getElementById("addPersonnelBtn"),
     syncDriveBtn: document.getElementById("syncDriveBtn"),
+    settingsBtn: document.getElementById("settingsBtn"),
     importCsvBtn: document.getElementById("importCsvBtn"),
     csvFileInput: document.getElementById("csvFileInput"),
     exportCsvBtn: document.getElementById("exportCsvBtn"),
@@ -76,6 +92,59 @@ const dom = {
     statusFilter: document.getElementById("statusFilter"),
     searchInput: document.getElementById("searchInput"),
     personnelTableBody: document.getElementById("personnelTableBody"),
+
+    // Monthly View Elements
+    mvPrevMonthBtn: document.getElementById("mvPrevMonthBtn"),
+    mvMonthPicker: document.getElementById("mvMonthPicker"),
+    mvNextMonthBtn: document.getElementById("mvNextMonthBtn"),
+    mvTodayMonthBtn: document.getElementById("mvTodayMonthBtn"),
+    mvTypeFilter: document.getElementById("mvTypeFilter"),
+    mvSearchInput: document.getElementById("mvSearchInput"),
+    mvSourceBadge: document.getElementById("mvSourceBadge"),
+    mvTimelineHead: document.getElementById("mvTimelineHead"),
+    mvTimelineBody: document.getElementById("mvTimelineBody"),
+
+    // Quick-Edit Modal
+    quickEditModal: document.getElementById("quickEditModal"),
+    qeModalTitle: document.getElementById("qeModalTitle"),
+    closeQeModalBtn: document.getElementById("closeQeModalBtn"),
+    cancelQeBtn: document.getElementById("cancelQeBtn"),
+    qeForm: document.getElementById("qeForm"),
+    qeMode: document.getElementById("qeMode"),
+    qePersonId: document.getElementById("qePersonId"),
+    qeRecordId: document.getElementById("qeRecordId"),
+    qeSource: document.getElementById("qeSource"),
+    qePersonTitle: document.getElementById("qePersonTitle"),
+    qeRecordSubtitle: document.getElementById("qeRecordSubtitle"),
+    qeEntryType: document.getElementById("qeEntryType"),
+    qeLeaveFields: document.getElementById("qeLeaveFields"),
+    qeStartLabel: document.getElementById("qeStartLabel"),
+    qeStartDate: document.getElementById("qeStartDate"),
+    qeDaysInput: document.getElementById("qeDaysInput"),
+    qeDraftFields: document.getElementById("qeDraftFields"),
+    qeDraftBase: document.getElementById("qeDraftBase"),
+    qeDraftStart: document.getElementById("qeDraftStart"),
+    qeDraftEnd: document.getElementById("qeDraftEnd"),
+    qePreviewBox: document.getElementById("qePreviewBox"),
+    qePrevHome: document.getElementById("qePrevHome"),
+    qePrevEnd: document.getElementById("qePrevEnd"),
+    qePrevShip: document.getElementById("qePrevShip"),
+    qeQuickExtendBar: document.getElementById("qeQuickExtendBar"),
+    qeExtendBtns: Array.from(document.querySelectorAll("#qeQuickExtendBar button[data-extend]")),
+    qeDeleteBtn: document.getElementById("qeDeleteBtn"),
+    qeEndDraftBtn: document.getElementById("qeEndDraftBtn"),
+    saveQeBtn: document.getElementById("saveQeBtn"),
+
+    // Settings Modal
+    settingsModal: document.getElementById("settingsModal"),
+    closeSettingsModalBtn: document.getElementById("closeSettingsModalBtn"),
+    cancelSettingsBtn: document.getElementById("cancelSettingsBtn"),
+    settingsForm: document.getElementById("settingsForm"),
+    driveScriptUrlInput: document.getElementById("driveScriptUrlInput"),
+    testDriveUrlBtn: document.getElementById("testDriveUrlBtn"),
+    runArchiveNowBtn: document.getElementById("runArchiveNowBtn"),
+    settingsStatusMsg: document.getElementById("settingsStatusMsg"),
+    saveSettingsBtn: document.getElementById("saveSettingsBtn"),
 
     // Leave Modal
     leaveModal: document.getElementById("leaveModal"),
@@ -141,41 +210,200 @@ const dom = {
 
 // App State
 let personnelData = [];
+let firebaseHistoryData = [];
+let driveArchiveCache = {}; // { "YYYY-MM": [records...] }
+let driveScriptUrl = DEFAULT_DRIVE_SCRIPT_URL;
 let enrichedCache = [];
 let currentDayCategoryFilter = "ALL";
+let isMonthlyViewActive = false;
 let unsubscribeFirestore = null;
+let unsubscribeHistory = null;
 let midnightCheckTimer = null;
 let isExtendSickMode = false;
 let isReconcilingAutoUpdates = false;
+let isArchivingOldRecords = false;
 let lastKnownTodayStr = "";
 
 // =========================================
-// Sync Status Indicator (Cloud / Offline)
+// Sync Status Indicator
 // =========================================
 function setSyncIndicator(state, note = "") {
     if (!dom.syncDriveBtn) return;
     dom.syncDriveBtn.classList.toggle("is-syncing", state === "syncing");
     if (state === "syncing") {
-        dom.syncDriveBtn.title = "Syncing with Firebase Cloud...";
+        dom.syncDriveBtn.title = note || "Syncing with Firebase & Drive Archive...";
     } else if (state === "offline") {
         dom.syncDriveBtn.title = note || "Offline / Weak Signal — Saved locally, will auto-sync when online";
     } else {
         const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-        dom.syncDriveBtn.title = note || `Firebase Realtime Synced (${timeStr})`;
+        dom.syncDriveBtn.title = note || `Cloud & Archive Synced (${timeStr})`;
     }
 }
 
 // =========================================
-// Firebase Realtime Listener & Auto-Reconcile
+// Settings & Google Drive Archive Helpers
+// =========================================
+async function loadDriveArchiveSettings() {
+    try {
+        const snap = await getDoc(doc(db, SETTINGS_COLLECTION, SETTINGS_DOC_ID));
+        if (snap.exists() && snap.data().scriptUrl) {
+            driveScriptUrl = snap.data().scriptUrl.trim();
+        } else {
+            driveScriptUrl = DEFAULT_DRIVE_SCRIPT_URL;
+            await setDoc(doc(db, SETTINGS_COLLECTION, SETTINGS_DOC_ID), {
+                scriptUrl: DEFAULT_DRIVE_SCRIPT_URL,
+                updatedAt: new Date().toISOString()
+            });
+        }
+    } catch (err) {
+        console.warn("Could not load Drive archive settings:", err);
+        driveScriptUrl = DEFAULT_DRIVE_SCRIPT_URL;
+    }
+    if (dom.driveScriptUrlInput) {
+        dom.driveScriptUrlInput.value = driveScriptUrl;
+    }
+}
+
+async function postToDriveArchive(payload) {
+    if (!driveScriptUrl) return { ok: false, error: "Drive Script URL not configured" };
+    const resp = await fetch(driveScriptUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(payload)
+    });
+    return await resp.json();
+}
+
+async function fetchMonthFromDriveArchive(monthStr, forceRefresh = false) {
+    if (!driveScriptUrl || !monthStr) return [];
+    if (!forceRefresh && driveArchiveCache[monthStr]) {
+        return driveArchiveCache[monthStr];
+    }
+    try {
+        const url = `${driveScriptUrl}?action=list&month=${encodeURIComponent(monthStr)}`;
+        const resp = await fetch(url);
+        const data = await resp.json();
+        if (data && data.ok && Array.isArray(data.records)) {
+            driveArchiveCache[monthStr] = data.records;
+            return data.records;
+        }
+    } catch (err) {
+        console.warn("Drive Archive Fetch Error:", err);
+    }
+    return [];
+}
+
+// =========================================
+// History Recording & 2-Month Firebase -> 24-Month Drive Archiver
+// =========================================
+function buildHistoryEntryFromPerson(p, overrideType = "", overrideEndDate = "") {
+    const type = overrideType || (isLeaveStatus(p.status) ? p.status : (p.scheduledLeaveType || p.status));
+    if (!type || type === "On Board") return null;
+
+    if (type === "Temp Attached") {
+        const start = p.attachDate || getLocalTodayStr();
+        const end = overrideEndDate || getLocalTodayStr();
+        return {
+            personId: p.id,
+            officialNo: (p.officialNo || "").toUpperCase(),
+            rank: (p.rank || "").toUpperCase(),
+            fullName: (p.fullName || "").toUpperCase(),
+            type: "Temp Attached",
+            attachedBase: (p.attachedBase || "").toUpperCase(),
+            startDate: start,
+            endDate: end,
+            days: Math.max(1, (getDaysDifference(start, end) ?? 0) + 1),
+            travelHomeDate: "",
+            travelShipDate: "",
+            archivedAt: new Date().toISOString()
+        };
+    }
+
+    const tempP = { ...p, status: type };
+    const start = tempP.leaveStartDate || "";
+    const end = overrideEndDate || getLeaveEndDate(tempP) || start;
+    if (!start) return null;
+
+    const isTravel = isTravelLeaveStatus(type);
+    return {
+        personId: p.id,
+        officialNo: (p.officialNo || "").toUpperCase(),
+        rank: (p.rank || "").toUpperCase(),
+        fullName: (p.fullName || "").toUpperCase(),
+        type,
+        attachedBase: "",
+        startDate: start,
+        endDate: end,
+        days: type === "Days Leave" ? 1 : (parseInt(tempP.leaveDays, 10) || 1),
+        travelHomeDate: isTravel ? getTravelHomeDate(tempP) : "",
+        travelShipDate: isTravel ? getTravelShipDate(tempP) : "",
+        archivedAt: new Date().toISOString()
+    };
+}
+
+async function saveHistoryEntryToFirestore(entry) {
+    if (!entry || !entry.startDate) return;
+    try {
+        await addDoc(collection(db, HISTORY_COLLECTION), entry);
+    } catch (err) {
+        console.warn("Failed to record leave history:", err);
+    }
+}
+
+async function archiveOldHistoryToDrive(manualTrigger = false) {
+    if (isArchivingOldRecords || !auth.currentUser || !driveScriptUrl) return { moved: 0 };
+    if (!navigator.onLine) return { moved: 0 };
+
+    const cutoffStr = addDaysToDateStr(getLocalTodayStr(), -FIREBASE_RETENTION_DAYS);
+    const oldRecords = firebaseHistoryData.filter(h => {
+        const compareDate = h.travelShipDate || h.endDate || h.startDate || "";
+        return compareDate && compareDate < cutoffStr;
+    });
+
+    if (oldRecords.length === 0) return { moved: 0 };
+
+    isArchivingOldRecords = true;
+    setSyncIndicator("syncing", "Archiving 2+ month old history to Google Drive...");
+    try {
+        const res = await postToDriveArchive({
+            action: "archive",
+            records: oldRecords
+        });
+
+        if (res && res.ok) {
+            const CHUNK_SIZE = 450;
+            for (let i = 0; i < oldRecords.length; i += CHUNK_SIZE) {
+                const batch = writeBatch(db);
+                const chunk = oldRecords.slice(i, i + CHUNK_SIZE);
+                for (const rec of chunk) {
+                    batch.delete(doc(db, HISTORY_COLLECTION, rec.id));
+                }
+                await batch.commit();
+            }
+            driveArchiveCache = {}; // Clear month cache so fresh Drive data loads
+            return { moved: oldRecords.length };
+        }
+    } catch (err) {
+        console.warn("Archive to Google Drive failed:", err);
+        if (manualTrigger) throw err;
+    } finally {
+        isArchivingOldRecords = false;
+        setSyncIndicator("synced");
+    }
+    return { moved: 0 };
+}
+
+// =========================================
+// Firebase Realtime Listeners & Auto-Reconcile
 // =========================================
 function startFirestoreRealtimeSync() {
     stopFirestoreRealtimeSync();
     setSyncIndicator("syncing");
     lastKnownTodayStr = getLocalTodayStr();
 
-    const colRef = collection(db, COLLECTION_NAME);
+    loadDriveArchiveSettings();
 
-    // includeMetadataChanges: true නිසා offline cache එකෙන් ඉක්මනට load වෙනවා + sync status එක පෙන්නනවා
+    const colRef = collection(db, COLLECTION_NAME);
     unsubscribeFirestore = onSnapshot(
         colRef,
         { includeMetadataChanges: true },
@@ -187,6 +415,9 @@ function startFirestoreRealtimeSync() {
 
             personnelData = sortPersonnelList(records);
             recomputeAndRender();
+            if (isMonthlyViewActive) {
+                renderMonthlyTimeline();
+            }
 
             if (snapshot.metadata.fromCache && !navigator.onLine) {
                 setSyncIndicator("offline");
@@ -196,7 +427,6 @@ function startFirestoreRealtimeSync() {
                 setSyncIndicator("synced");
             }
 
-            // App open වුණ ගමන් හෝ realtime data වෙනස් වෙද්දී Auto-Return / Scheduled Leave check කිරීම
             reconcileAutoTransitionsToFirestore();
         },
         (error) => {
@@ -208,7 +438,20 @@ function startFirestoreRealtimeSync() {
         }
     );
 
-    // දවස මාරු වුණොත් (රෑ 12 පහු වුණොත්) හෝ tab එකට ආපහු ආවොත් auto-reconcile run කිරීම
+    // Listen to Last 2 Months Leave/Draft History in Firebase
+    const histRef = collection(db, HISTORY_COLLECTION);
+    unsubscribeHistory = onSnapshot(histRef, (snapshot) => {
+        const list = [];
+        snapshot.forEach((docSnap) => {
+            list.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        firebaseHistoryData = list;
+        if (isMonthlyViewActive) {
+            renderMonthlyTimeline();
+        }
+        archiveOldHistoryToDrive(false);
+    });
+
     document.addEventListener("visibilitychange", handleVisibilityCheck);
     window.addEventListener("online", handleOnlineCheck);
     midnightCheckTimer = setInterval(() => {
@@ -219,6 +462,7 @@ function startFirestoreRealtimeSync() {
             }
             lastKnownTodayStr = currentToday;
             recomputeAndRender();
+            if (isMonthlyViewActive) renderMonthlyTimeline();
         }
         reconcileAutoTransitionsToFirestore();
     }, 60000);
@@ -228,6 +472,10 @@ function stopFirestoreRealtimeSync() {
     if (unsubscribeFirestore) {
         unsubscribeFirestore();
         unsubscribeFirestore = null;
+    }
+    if (unsubscribeHistory) {
+        unsubscribeHistory();
+        unsubscribeHistory = null;
     }
     document.removeEventListener("visibilitychange", handleVisibilityCheck);
     window.removeEventListener("online", handleOnlineCheck);
@@ -240,6 +488,7 @@ function stopFirestoreRealtimeSync() {
 function handleVisibilityCheck() {
     if (document.visibilityState === "visible" && auth.currentUser) {
         recomputeAndRender();
+        if (isMonthlyViewActive) renderMonthlyTimeline();
         reconcileAutoTransitionsToFirestore();
     }
 }
@@ -248,24 +497,21 @@ function handleOnlineCheck() {
     if (auth.currentUser) {
         setSyncIndicator("syncing");
         reconcileAutoTransitionsToFirestore();
+        archiveOldHistoryToDrive(false);
     }
 }
 
-// =========================================
-// Auto-Reconcile Transitions to Firestore
-// (1. Scheduled Leave Started -> Leave Status)
-// (2. Leave Ended + 1 Day -> On Board / Temp Attached)
-// =========================================
 async function reconcileAutoTransitionsToFirestore() {
     if (isReconcilingAutoUpdates || !auth.currentUser || personnelData.length === 0) return;
 
     const todayStr = getLocalTodayStr();
     const updatesToPush = [];
+    const historyToSave = [];
 
     for (const p of personnelData) {
         const state = getEffectiveState(p, todayStr);
 
-        // 1. Schedule කරපු Leave එකක් පටන් ගන්න දවස (හෝ Travel Home දවස) ඇවිත් නම් Firestore එකේ status එක Leave වලට මාරු කිරීම
+        // 1. Scheduled Leave Started -> Switch to Leave Status
         if (!isLeaveStatus(p.status) && p.scheduledLeaveType && isLeaveStatus(state.effStatus)) {
             updatesToPush.push({
                 id: p.id,
@@ -277,8 +523,11 @@ async function reconcileAutoTransitionsToFirestore() {
             continue;
         }
 
-        // 2. Leave ඉවර වෙලා Auto-Return වුණ අය Firestore එකේ On Board / Temp Attached වලට update කිරීම
+        // 2. Leave Ended + 1 Day -> Auto Return & Save Completed Leave to History
         if (isLeaveStatus(p.status) && state.isAutoReturned) {
+            const histEntry = buildHistoryEntryFromPerson(p, p.status, state.leaveEnd);
+            if (histEntry) historyToSave.push(histEntry);
+
             const restoredStatus = p.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
             const payload = {
                 status: restoredStatus,
@@ -305,7 +554,6 @@ async function reconcileAutoTransitionsToFirestore() {
 
     isReconcilingAutoUpdates = true;
     try {
-        // ඔක්කොම updates එකම Batch එකකින් Firebase එකට write කිරීම (වේගවත් + Data usage අඩුයි)
         const CHUNK_SIZE = 450;
         for (let i = 0; i < updatesToPush.length; i += CHUNK_SIZE) {
             const batch = writeBatch(db);
@@ -314,6 +562,9 @@ async function reconcileAutoTransitionsToFirestore() {
                 batch.update(doc(db, COLLECTION_NAME, item.id), item.data);
             }
             await batch.commit();
+        }
+        for (const h of historyToSave) {
+            await saveHistoryEntryToFirestore(h);
         }
     } catch (err) {
         console.warn("Auto-reconcile to Firestore failed:", err);
@@ -349,6 +600,11 @@ function escapeHtml(str) {
 function getLocalTodayStr() {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function getLocalCurrentMonthStr() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
 function getActiveRefDate() {
@@ -545,7 +801,7 @@ function getEffectiveState(p, refDate) {
 }
 
 // =========================================
-// Dashboard Rendering (Split for Speed)
+// Dashboard Rendering
 // =========================================
 function updateFilterUI() {
     dom.activeFilterBadge.textContent = currentDayCategoryFilter === "ALL"
@@ -916,6 +1172,709 @@ function renderTableRows() {
     dom.personnelTableBody.innerHTML = rowsHtml.length > 0
         ? rowsHtml.join("")
         : `<tr><td colspan="8" class="empty-row">No matching records found.</td></tr>`;
+}
+
+// =========================================
+// MONTHLY TIMELINE / GANTT VIEW LOGIC
+// =========================================
+function toggleMonthlyView() {
+    isMonthlyViewActive = !isMonthlyViewActive;
+    dom.dashboardView.classList.toggle("hidden", isMonthlyViewActive);
+    dom.monthlyView.classList.toggle("hidden", !isMonthlyViewActive);
+    dom.toggleMonthlyViewBtn.classList.toggle("is-active", isMonthlyViewActive);
+    dom.toggleMonthlyViewLabel.textContent = isMonthlyViewActive ? "Dashboard" : "Monthly View";
+
+    if (isMonthlyViewActive) {
+        if (!dom.mvMonthPicker.value) {
+            dom.mvMonthPicker.value = getLocalCurrentMonthStr();
+        }
+        renderMonthlyTimeline();
+    }
+}
+
+function shiftMonthlyPicker(deltaMonths) {
+    const cur = dom.mvMonthPicker.value || getLocalCurrentMonthStr();
+    const [y, m] = cur.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+    dom.mvMonthPicker.value = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+    renderMonthlyTimeline();
+}
+
+function getMonthDaysMeta(monthStr) {
+    const [year, month] = monthStr.split("-").map(Number);
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const days = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+        const dt = new Date(Date.UTC(year, month - 1, d));
+        const dateStr = `${year}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        const dow = dt.getUTCDay();
+        days.push({
+            dayNum: d,
+            dateStr,
+            dayName: weekdayNames[dow],
+            isWeekend: dow === 0 || dow === 6
+        });
+    }
+    return days;
+}
+
+function buildActiveIntervalsForPerson(p) {
+    const intervals = [];
+
+    // 1. Ongoing or Pre-Leave Temp Draft
+    if (p.status === "Temp Attached" || p.preLeaveStatus === "Temp Attached") {
+        intervals.push({
+            id: p.id,
+            source: "PERSONNEL_DRAFT",
+            personId: p.id,
+            type: "Temp Attached",
+            attachedBase: p.attachedBase || "",
+            startDate: p.attachDate || "2000-01-01",
+            endDate: "9999-12-31", // Continues until On Board or another Leave
+            travelHomeDate: "",
+            travelShipDate: "",
+            rawRecord: p
+        });
+    }
+
+    // 2. Active or Scheduled Leave on Personnel Record
+    const leaveType = isLeaveStatus(p.status) ? p.status : (p.scheduledLeaveType || "");
+    if (isLeaveStatus(leaveType) && p.leaveStartDate) {
+        const tempP = { ...p, status: leaveType };
+        const isTravel = isTravelLeaveStatus(leaveType);
+        const start = p.leaveStartDate;
+        const end = getLeaveEndDate(tempP) || start;
+        const tHome = isTravel ? getTravelHomeDate(tempP) : "";
+        const tShip = isTravel ? getTravelShipDate(tempP) : "";
+
+        intervals.push({
+            id: p.id,
+            source: "PERSONNEL_LEAVE",
+            personId: p.id,
+            type: leaveType,
+            attachedBase: "",
+            startDate: start,
+            endDate: end,
+            days: leaveType === "Days Leave" ? 1 : (parseInt(p.leaveDays, 10) || 1),
+            travelHomeDate: tHome,
+            travelShipDate: tShip,
+            rawRecord: p
+        });
+    }
+
+    return intervals;
+}
+
+async function renderMonthlyTimeline() {
+    const monthStr = dom.mvMonthPicker.value || getLocalCurrentMonthStr();
+    const todayStr = getLocalTodayStr();
+    const daysMeta = getMonthDaysMeta(monthStr);
+    const monthStart = `${monthStr}-01`;
+    const monthEnd = daysMeta[daysMeta.length - 1].dateStr;
+
+    // Determine if we need Google Drive Archive for older months (> 60 days ago)
+    const cutoffStr = addDaysToDateStr(todayStr, -FIREBASE_RETENTION_DAYS);
+    let driveRecords = [];
+    if (monthStart < cutoffStr && driveScriptUrl) {
+        dom.mvSourceBadge.textContent = "Loading Google Drive 24M Archive...";
+        driveRecords = await fetchMonthFromDriveArchive(monthStr);
+        dom.mvSourceBadge.textContent = `Firebase + Drive Archive (${driveRecords.length} archived)`;
+    } else {
+        dom.mvSourceBadge.textContent = "Live + 2M Firebase History";
+    }
+
+    // Combine Firebase 2M History + Google Drive 24M Archive (Deduplicated by id)
+    const historyMap = new Map();
+    firebaseHistoryData.forEach(h => { if (h && h.id) historyMap.set(h.id, { ...h, _source: "FIREBASE_HISTORY" }); });
+    driveRecords.forEach(h => { if (h && h.id && !historyMap.has(h.id)) historyMap.set(h.id, { ...h, _source: "DRIVE_ARCHIVE" }); });
+    const allHistory = Array.from(historyMap.values());
+
+    // Render Table Header
+    const headCells = daysMeta.map(d => {
+        const cls = [
+            d.dateStr === todayStr ? "mv-is-today" : "",
+            d.isWeekend ? "mv-is-weekend-col" : ""
+        ].filter(Boolean).join(" ");
+        return `<th class="${cls}"><span class="mv-day-num">${d.dayNum}</span><span class="mv-day-name">${d.dayName}</span></th>`;
+    }).join("");
+
+    dom.mvTimelineHead.innerHTML = `
+        <tr>
+            <th class="mv-sticky-col">Rank / Rate &amp; Name</th>
+            ${headCells}
+        </tr>
+    `;
+
+    // Filters
+    const typeFilter = dom.mvTypeFilter.value;
+    const searchQuery = dom.mvSearchInput.value.trim().toUpperCase();
+
+    const rowsHtml = [];
+
+    for (const p of personnelData) {
+        const offNo = (p.officialNo || "").toUpperCase();
+        const rank = (p.rank || "").toUpperCase();
+        const fullName = (p.fullName || "").toUpperCase();
+
+        if (searchQuery && !fullName.includes(searchQuery) && !offNo.includes(searchQuery) && !rank.includes(searchQuery)) {
+            continue;
+        }
+
+        // Collect all intervals (History + Current Active/Scheduled) for this person
+        const personHist = allHistory
+            .filter(h => (h.personId && h.personId === p.id) || (h.officialNo && h.officialNo.toUpperCase() === offNo))
+            .map(h => ({
+                id: h.id,
+                source: h._source,
+                personId: p.id,
+                type: h.type,
+                attachedBase: h.attachedBase || "",
+                startDate: h.startDate,
+                endDate: h.endDate || h.startDate,
+                days: h.days || 1,
+                travelHomeDate: h.travelHomeDate || "",
+                travelShipDate: h.travelShipDate || "",
+                rawRecord: h
+            }));
+
+        const activeIntervals = buildActiveIntervalsForPerson(p);
+        const combined = [...personHist, ...activeIntervals];
+
+        // Map each day of month to its highest-priority event (Leave overrides Temp Draft on leave days)
+        const dayEventMap = {};
+        let hasAnyInMonth = false;
+        let matchesTypeFilter = typeFilter === "ALL";
+
+        for (const d of daysMeta) {
+            let chosen = null;
+
+            // 1. Check Temp Drafts first (base layer)
+            for (const iv of combined) {
+                if (iv.type !== "Temp Attached") continue;
+                if (d.dateStr >= iv.startDate && d.dateStr <= iv.endDate) {
+                    chosen = { interval: iv, role: "DRAFT" };
+                }
+            }
+
+            // 2. Check Leaves & Travel Days (top layer — overrides Temp Draft during leave days)
+            for (const iv of combined) {
+                if (iv.type === "Temp Attached") continue;
+                if (iv.travelHomeDate && d.dateStr === iv.travelHomeDate) {
+                    chosen = { interval: iv, role: "TRAVEL_HOME" };
+                } else if (iv.travelShipDate && d.dateStr === iv.travelShipDate) {
+                    chosen = { interval: iv, role: "TRAVEL_SHIP" };
+                } else if (d.dateStr >= iv.startDate && d.dateStr <= iv.endDate) {
+                    chosen = { interval: iv, role: "LEAVE" };
+                }
+            }
+
+            if (chosen) {
+                dayEventMap[d.dateStr] = chosen;
+                hasAnyInMonth = true;
+                if (typeFilter === "ACTIVE_IN_MONTH") matchesTypeFilter = true;
+                else if (typeFilter === chosen.interval.type) matchesTypeFilter = true;
+            }
+        }
+
+        if (!matchesTypeFilter) continue;
+
+        const dayCellsHtml = daysMeta.map(d => {
+            const ev = dayEventMap[d.dateStr];
+            const tdCls = d.dateStr === todayStr ? "mv-cell mv-is-today" : "mv-cell";
+
+            if (!ev) {
+                return `<td class="${tdCls}" data-mv-action="add" data-person-id="${escapeHtml(p.id)}" data-date="${d.dateStr}" title="Click to add Leave / Temp Draft on ${d.dateStr}"></td>`;
+            }
+
+            const { interval, role } = ev;
+            let barClass = "mv-bar--leave";
+            let barCode = "LV";
+            let tooltip = `${interval.type}: ${interval.startDate} to ${interval.endDate}`;
+
+            if (role === "TRAVEL_HOME") {
+                barClass = "mv-bar--travel";
+                barCode = "TRV";
+                tooltip = `Travel to Home (${interval.type} starts ${interval.startDate})`;
+            } else if (role === "TRAVEL_SHIP") {
+                barClass = "mv-bar--travel";
+                barCode = "TRV";
+                tooltip = `Travel to Ship (${interval.type} ended ${interval.endDate})`;
+            } else if (interval.type === "Temp Attached") {
+                barClass = "mv-bar--draft";
+                barCode = "TD";
+                tooltip = `Temp Draft: ${interval.attachedBase || "Attached"} (From ${interval.startDate})`;
+            } else if (interval.type === "Days Leave") {
+                barClass = "mv-bar--days";
+                barCode = "DL";
+                tooltip = `Days Leave: ${interval.startDate}`;
+            } else if (interval.type === "Weekend Leave") {
+                barClass = "mv-bar--weekend";
+                barCode = "WK";
+                tooltip = `Weekend Leave: ${interval.startDate} to ${interval.endDate}`;
+            } else if (interval.type === "Sick Leave") {
+                barClass = "mv-bar--sick";
+                barCode = "SK";
+                tooltip = `Sick Leave: ${interval.startDate} to ${interval.endDate}`;
+            }
+
+            return `
+                <td class="${tdCls}" data-mv-action="edit" data-person-id="${escapeHtml(p.id)}" data-record-id="${escapeHtml(interval.id)}" data-source="${escapeHtml(interval.source)}" data-type="${escapeHtml(interval.type)}" data-date="${d.dateStr}" title="${escapeHtml(tooltip)} — Click to Edit">
+                    <div class="mv-bar ${barClass}">${barCode}</div>
+                </td>
+            `;
+        }).join("");
+
+        rowsHtml.push(`
+            <tr>
+                <td class="mv-sticky-col">
+                    <div class="mv-person-name">${escapeHtml(rank)} ${escapeHtml(fullName)}</div>
+                    <div class="mv-person-meta">${escapeHtml(offNo)}</div>
+                </td>
+                ${dayCellsHtml}
+            </tr>
+        `);
+    }
+
+    dom.mvTimelineBody.innerHTML = rowsHtml.length > 0
+        ? rowsHtml.join("")
+        : `<tr><td colspan="${daysMeta.length + 1}" class="empty-row">No matching personnel or entries for ${escapeHtml(monthStr)}.</td></tr>`;
+}
+
+// =========================================
+// QUICK-EDIT POPUP LOGIC (MONTHLY VIEW)
+// =========================================
+function updateQuickEditPreview() {
+    const type = dom.qeEntryType.value;
+    const isDraft = type === "Temp Attached";
+    const isDays = type === "Days Leave";
+    const isTravel = type === "On Leave" || isDays;
+
+    dom.qeLeaveFields.classList.toggle("hidden", isDraft);
+    dom.qeDraftFields.classList.toggle("hidden", !isDraft);
+    dom.qePreviewBox.classList.toggle("hidden", isDraft);
+
+    if (isDraft) return;
+
+    if (isDays) {
+        dom.qeDaysInput.value = 1;
+        dom.qeDaysInput.readOnly = true;
+    } else {
+        dom.qeDaysInput.readOnly = false;
+    }
+
+    dom.qeStartLabel.textContent = type === "Weekend Leave" ? "First Leave Day *" : "Leave Start Date *";
+
+    const start = dom.qeStartDate.value;
+    const days = isDays ? 1 : parseInt(dom.qeDaysInput.value, 10);
+
+    if (!start || isNaN(days) || days < 1) {
+        dom.qePrevHome.textContent = "-";
+        dom.qePrevEnd.textContent = "-";
+        dom.qePrevShip.textContent = "-";
+        return;
+    }
+
+    const end = addDaysToDateStr(start, days - 1);
+    const ship = addDaysToDateStr(start, days);
+    dom.qePrevHome.textContent = isTravel ? addDaysToDateStr(start, -1) : (type === "Weekend Leave" ? `${addDaysToDateStr(start, -1)} (1630)` : "None");
+    dom.qePrevEnd.textContent = end;
+    dom.qePrevShip.textContent = isTravel ? ship : (type === "Weekend Leave" ? `${ship} (0730)` : ship);
+}
+
+function openQuickEditForAdd(personId, clickedDate) {
+    const person = personnelData.find(p => p.id === personId);
+    if (!person) return;
+
+    dom.qeMode.value = "ADD";
+    dom.qePersonId.value = personId;
+    dom.qeRecordId.value = "";
+    dom.qeSource.value = "NEW";
+
+    dom.qeModalTitle.innerHTML = `${svgIcon("calendar", "svg-md t-amber")} Add Leave / Temp Draft`;
+    dom.qePersonTitle.textContent = `${(person.rank || "").toUpperCase()} ${(person.fullName || "").toUpperCase()} (${(person.officialNo || "").toUpperCase()})`;
+    dom.qeRecordSubtitle.textContent = `Scheduling starting on ${clickedDate}`;
+
+    dom.qeEntryType.disabled = false;
+    dom.qeEntryType.value = "On Leave";
+    dom.qeStartDate.value = clickedDate;
+    dom.qeDaysInput.value = 3;
+    dom.qeDraftBase.value = "";
+    dom.qeDraftStart.value = clickedDate;
+    dom.qeDraftEnd.value = "";
+
+    dom.qeQuickExtendBar.classList.add("hidden");
+    dom.qeDeleteBtn.classList.add("hidden");
+    dom.qeEndDraftBtn.classList.add("hidden");
+
+    updateQuickEditPreview();
+    dom.quickEditModal.classList.remove("hidden");
+}
+
+function openQuickEditForExisting(personId, recordId, source, entryType) {
+    const person = personnelData.find(p => p.id === personId);
+    if (!person) return;
+
+    dom.qeMode.value = "EDIT";
+    dom.qePersonId.value = personId;
+    dom.qeRecordId.value = recordId;
+    dom.qeSource.value = source;
+
+    dom.qeModalTitle.innerHTML = `${svgIcon("edit", "svg-md t-amber")} Edit / Extend Entry`;
+    dom.qePersonTitle.textContent = `${(person.rank || "").toUpperCase()} ${(person.fullName || "").toUpperCase()} (${(person.officialNo || "").toUpperCase()})`;
+
+    dom.qeDeleteBtn.classList.remove("hidden");
+    dom.qeEndDraftBtn.classList.add("hidden");
+    dom.qeQuickExtendBar.classList.add("hidden");
+
+    if (source === "PERSONNEL_DRAFT") {
+        dom.qeEntryType.value = "Temp Attached";
+        dom.qeEntryType.disabled = true;
+        dom.qeRecordSubtitle.textContent = "Active Temporary Draft (Ongoing)";
+        dom.qeDraftBase.value = person.attachedBase || "";
+        dom.qeDraftStart.value = person.attachDate || "";
+        dom.qeDraftEnd.value = "";
+        dom.qeEndDraftBtn.classList.remove("hidden");
+    } else if (source === "PERSONNEL_LEAVE") {
+        const activeType = isLeaveStatus(person.status) ? person.status : (person.scheduledLeaveType || entryType);
+        dom.qeEntryType.value = activeType;
+        dom.qeEntryType.disabled = false;
+        dom.qeRecordSubtitle.textContent = "Active / Scheduled Leave";
+        dom.qeStartDate.value = person.leaveStartDate || "";
+        dom.qeDaysInput.value = activeType === "Days Leave" ? 1 : (parseInt(person.leaveDays, 10) || 1);
+        if (activeType !== "Days Leave") {
+            dom.qeQuickExtendBar.classList.remove("hidden");
+        }
+    } else {
+        // FIREBASE_HISTORY or DRIVE_ARCHIVE
+        let histRec = firebaseHistoryData.find(h => h.id === recordId);
+        if (!histRec) {
+            for (const mList of Object.values(driveArchiveCache)) {
+                const found = mList.find(h => h.id === recordId);
+                if (found) { histRec = found; break; }
+            }
+        }
+        if (!histRec) return;
+
+        dom.qeEntryType.value = histRec.type || entryType;
+        dom.qeEntryType.disabled = true;
+        dom.qeRecordSubtitle.textContent = source === "DRIVE_ARCHIVE" ? "Archived Record (Google Drive 24M)" : "Past History Record (Last 2 Months)";
+
+        if (histRec.type === "Temp Attached") {
+            dom.qeDraftBase.value = histRec.attachedBase || "";
+            dom.qeDraftStart.value = histRec.startDate || "";
+            dom.qeDraftEnd.value = histRec.endDate || "";
+        } else {
+            dom.qeStartDate.value = histRec.startDate || "";
+            dom.qeDaysInput.value = histRec.days || 1;
+            if (histRec.type !== "Days Leave") {
+                dom.qeQuickExtendBar.classList.remove("hidden");
+            }
+        }
+    }
+
+    updateQuickEditPreview();
+    dom.quickEditModal.classList.remove("hidden");
+}
+
+function closeQuickEditModal() {
+    dom.quickEditModal.classList.add("hidden");
+}
+
+async function handleQuickEditSubmit(e) {
+    e.preventDefault();
+    const mode = dom.qeMode.value;
+    const personId = dom.qePersonId.value;
+    const recordId = dom.qeRecordId.value;
+    const source = dom.qeSource.value;
+    const entryType = dom.qeEntryType.value;
+    const person = personnelData.find(p => p.id === personId);
+    if (!person) return;
+
+    dom.saveQeBtn.disabled = true;
+    dom.saveQeBtn.textContent = "Saving...";
+
+    try {
+        const todayStr = getLocalTodayStr();
+
+        // CASE 1: Adding a new Leave or Temp Draft from Monthly View
+        if (mode === "ADD") {
+            if (entryType === "Temp Attached") {
+                const base = dom.qeDraftBase.value.trim().toUpperCase();
+                const dStart = dom.qeDraftStart.value;
+                const dEnd = dom.qeDraftEnd.value;
+                if (!base || !dStart) {
+                    alert("Please enter Attached Base and Draft Start Date.");
+                    return;
+                }
+
+                // If End Date is already in the past, save directly to history
+                if (dEnd && dEnd < todayStr) {
+                    await saveHistoryEntryToFirestore({
+                        personId: person.id,
+                        officialNo: (person.officialNo || "").toUpperCase(),
+                        rank: (person.rank || "").toUpperCase(),
+                        fullName: (person.fullName || "").toUpperCase(),
+                        type: "Temp Attached",
+                        attachedBase: base,
+                        startDate: dStart,
+                        endDate: dEnd,
+                        days: Math.max(1, (getDaysDifference(dStart, dEnd) ?? 0) + 1),
+                        travelHomeDate: "",
+                        travelShipDate: "",
+                        archivedAt: new Date().toISOString()
+                    });
+                } else {
+                    await updateDoc(doc(db, COLLECTION_NAME, personId), {
+                        status: "Temp Attached",
+                        attachedBase: base,
+                        attachDate: dStart
+                    });
+                }
+            } else {
+                const startStr = dom.qeStartDate.value;
+                const days = entryType === "Days Leave" ? 1 : parseInt(dom.qeDaysInput.value, 10);
+                if (!startStr || isNaN(days) || days < 1) return;
+
+                const isTravel = isTravelLeaveStatus(entryType);
+                const endStr = addDaysToDateStr(startStr, days - 1);
+                const travelHomeVal = isTravel ? addDaysToDateStr(startStr, -1) : "";
+                const travelShipVal = isTravel ? addDaysToDateStr(startStr, days) : "";
+                const effectiveEnd = isTravel ? travelShipVal : endStr;
+
+                // If entire leave is in the past, save directly to history
+                if (effectiveEnd < todayStr) {
+                    await saveHistoryEntryToFirestore({
+                        personId: person.id,
+                        officialNo: (person.officialNo || "").toUpperCase(),
+                        rank: (person.rank || "").toUpperCase(),
+                        fullName: (person.fullName || "").toUpperCase(),
+                        type: entryType,
+                        attachedBase: "",
+                        startDate: startStr,
+                        endDate: endStr,
+                        days,
+                        travelHomeDate: travelHomeVal,
+                        travelShipDate: travelShipVal,
+                        archivedAt: new Date().toISOString()
+                    });
+                } else {
+                    const effectiveStart = isTravel ? travelHomeVal : startStr;
+                    const isFuture = effectiveStart > todayStr;
+                    const basePreLeave = (person.status === "Temp Attached" || person.preLeaveStatus === "Temp Attached")
+                        ? "Temp Attached"
+                        : "On Board";
+
+                    await updateDoc(doc(db, COLLECTION_NAME, personId), {
+                        status: isFuture ? basePreLeave : entryType,
+                        scheduledLeaveType: isFuture ? entryType : "",
+                        travelHomeDate: travelHomeVal,
+                        leaveStartDate: startStr,
+                        leaveDays: days,
+                        travelingDate: travelShipVal,
+                        preLeaveStatus: basePreLeave
+                    });
+                }
+            }
+            closeQuickEditModal();
+            return;
+        }
+
+        // CASE 2: Editing Active Temp Draft
+        if (source === "PERSONNEL_DRAFT") {
+            const base = dom.qeDraftBase.value.trim().toUpperCase();
+            const dStart = dom.qeDraftStart.value;
+            const dEnd = dom.qeDraftEnd.value;
+            if (!base || !dStart) {
+                alert("Please enter Attached Base and Start Date.");
+                return;
+            }
+            if (dEnd) {
+                // Ending the Temp Draft on dEnd -> save to history & return On Board
+                await saveHistoryEntryToFirestore({
+                    personId: person.id,
+                    officialNo: (person.officialNo || "").toUpperCase(),
+                    rank: (person.rank || "").toUpperCase(),
+                    fullName: (person.fullName || "").toUpperCase(),
+                    type: "Temp Attached",
+                    attachedBase: base,
+                    startDate: dStart,
+                    endDate: dEnd,
+                    days: Math.max(1, (getDaysDifference(dStart, dEnd) ?? 0) + 1),
+                    travelHomeDate: "",
+                    travelShipDate: "",
+                    archivedAt: new Date().toISOString()
+                });
+                await updateDoc(doc(db, COLLECTION_NAME, personId), {
+                    status: isLeaveStatus(person.status) ? person.status : "On Board",
+                    preLeaveStatus: isLeaveStatus(person.status) ? "On Board" : "",
+                    attachedBase: "",
+                    attachDate: ""
+                });
+            } else {
+                await updateDoc(doc(db, COLLECTION_NAME, personId), {
+                    attachedBase: base,
+                    attachDate: dStart
+                });
+            }
+            closeQuickEditModal();
+            return;
+        }
+
+        // CASE 3: Editing Active / Scheduled Leave
+        if (source === "PERSONNEL_LEAVE") {
+            const startStr = dom.qeStartDate.value;
+            const days = entryType === "Days Leave" ? 1 : parseInt(dom.qeDaysInput.value, 10);
+            if (!startStr || isNaN(days) || days < 1) return;
+
+            const isTravel = isTravelLeaveStatus(entryType);
+            const travelHomeVal = isTravel ? addDaysToDateStr(startStr, -1) : "";
+            const travelShipVal = isTravel ? addDaysToDateStr(startStr, days) : "";
+            const effectiveStart = isTravel ? travelHomeVal : startStr;
+            const isFuture = effectiveStart > todayStr;
+            const basePreLeave = person.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+
+            await updateDoc(doc(db, COLLECTION_NAME, personId), {
+                status: isFuture ? basePreLeave : entryType,
+                scheduledLeaveType: isFuture ? entryType : "",
+                travelHomeDate: travelHomeVal,
+                leaveStartDate: startStr,
+                leaveDays: days,
+                travelingDate: travelShipVal,
+                preLeaveStatus: basePreLeave
+            });
+            closeQuickEditModal();
+            return;
+        }
+
+        // CASE 4: Editing Past History Record (Firebase 2M or Google Drive 24M)
+        if (source === "FIREBASE_HISTORY" || source === "DRIVE_ARCHIVE") {
+            let updatedFields = {};
+            if (entryType === "Temp Attached") {
+                const base = dom.qeDraftBase.value.trim().toUpperCase();
+                const dStart = dom.qeDraftStart.value;
+                const dEnd = dom.qeDraftEnd.value || dStart;
+                updatedFields = {
+                    attachedBase: base,
+                    startDate: dStart,
+                    endDate: dEnd,
+                    days: Math.max(1, (getDaysDifference(dStart, dEnd) ?? 0) + 1)
+                };
+            } else {
+                const startStr = dom.qeStartDate.value;
+                const days = entryType === "Days Leave" ? 1 : parseInt(dom.qeDaysInput.value, 10);
+                const isTravel = isTravelLeaveStatus(entryType);
+                updatedFields = {
+                    startDate: startStr,
+                    endDate: addDaysToDateStr(startStr, days - 1),
+                    days,
+                    travelHomeDate: isTravel ? addDaysToDateStr(startStr, -1) : "",
+                    travelShipDate: isTravel ? addDaysToDateStr(startStr, days) : ""
+                };
+            }
+
+            if (source === "FIREBASE_HISTORY") {
+                await updateDoc(doc(db, HISTORY_COLLECTION, recordId), updatedFields);
+            } else {
+                // Update in Google Drive Archive
+                let orig = null;
+                for (const mList of Object.values(driveArchiveCache)) {
+                    const found = mList.find(h => h.id === recordId);
+                    if (found) { orig = found; break; }
+                }
+                if (orig) {
+                    const merged = { ...orig, ...updatedFields };
+                    await postToDriveArchive({ action: "update", record: merged });
+                    driveArchiveCache = {};
+                    await renderMonthlyTimeline();
+                }
+            }
+            closeQuickEditModal();
+        }
+    } catch (err) {
+        console.error("Quick Edit Save Error:", err);
+        alert("Failed to update entry: " + err.message);
+    } finally {
+        dom.saveQeBtn.disabled = false;
+        dom.saveQeBtn.textContent = "Save Changes";
+    }
+}
+
+async function handleQuickEditDelete() {
+    const personId = dom.qePersonId.value;
+    const recordId = dom.qeRecordId.value;
+    const source = dom.qeSource.value;
+    const person = personnelData.find(p => p.id === personId);
+
+    if (!confirm("Are you sure you want to delete this entry?")) return;
+
+    dom.qeDeleteBtn.disabled = true;
+    try {
+        if (source === "PERSONNEL_DRAFT" && person) {
+            await updateDoc(doc(db, COLLECTION_NAME, personId), {
+                status: isLeaveStatus(person.status) ? person.status : "On Board",
+                preLeaveStatus: isLeaveStatus(person.status) ? "On Board" : "",
+                attachedBase: "",
+                attachDate: ""
+            });
+        } else if (source === "PERSONNEL_LEAVE" && person) {
+            const restored = person.preLeaveStatus === "Temp Attached" ? "Temp Attached" : "On Board";
+            const payload = {
+                status: restored,
+                scheduledLeaveType: "",
+                travelHomeDate: "",
+                leaveStartDate: "",
+                leaveDays: "",
+                travelingDate: "",
+                preLeaveStatus: ""
+            };
+            if (restored !== "Temp Attached") {
+                payload.attachedBase = "";
+                payload.attachDate = "";
+            }
+            await updateDoc(doc(db, COLLECTION_NAME, personId), payload);
+        } else if (source === "FIREBASE_HISTORY") {
+            await deleteDoc(doc(db, HISTORY_COLLECTION, recordId));
+        } else if (source === "DRIVE_ARCHIVE") {
+            await postToDriveArchive({ action: "delete", id: recordId });
+            driveArchiveCache = {};
+            await renderMonthlyTimeline();
+        }
+        closeQuickEditModal();
+    } catch (err) {
+        console.error("Quick Edit Delete Error:", err);
+        alert("Failed to delete entry: " + err.message);
+    } finally {
+        dom.qeDeleteBtn.disabled = false;
+    }
+}
+
+async function handleQuickEditEndDraftNow() {
+    const personId = dom.qePersonId.value;
+    const person = personnelData.find(p => p.id === personId);
+    if (!person) return;
+
+    const todayStr = getLocalTodayStr();
+    if (!confirm(`End Temp Draft for ${person.rank} ${person.fullName} and return On Board today (${todayStr})?`)) return;
+
+    dom.qeEndDraftBtn.disabled = true;
+    try {
+        const histEntry = buildHistoryEntryFromPerson(person, "Temp Attached", todayStr);
+        if (histEntry) await saveHistoryEntryToFirestore(histEntry);
+
+        await updateDoc(doc(db, COLLECTION_NAME, personId), {
+            status: isLeaveStatus(person.status) ? person.status : "On Board",
+            preLeaveStatus: isLeaveStatus(person.status) ? "On Board" : "",
+            attachedBase: "",
+            attachDate: ""
+        });
+        closeQuickEditModal();
+    } catch (err) {
+        console.error("End Draft Error:", err);
+        alert("Failed to end Temp Draft: " + err.message);
+    } finally {
+        dom.qeEndDraftBtn.disabled = false;
+    }
 }
 
 // =========================================
@@ -1420,9 +2379,10 @@ async function handlePersonFormSubmit(e) {
     let deductionVal = Math.max(0, parseInt(dom.weekendDeductionDays.value, 10) || 0);
     const todayStr = getLocalTodayStr();
 
-    if (docId && (isSickLeave || isWeekendLeave || isDaysLeave)) {
-        const existingPerson = personnelData.find(item => item.id === docId);
-        if (existingPerson && existingPerson.status === "On Leave") {
+    const existingPerson = docId ? personnelData.find(item => item.id === docId) : null;
+
+    if (existingPerson && (isSickLeave || isWeekendLeave || isDaysLeave)) {
+        if (existingPerson.status === "On Leave") {
             const prevLeaveEnd = getLeaveEndDate(existingPerson);
             if (prevLeaveEnd && prevLeaveEnd < todayStr && leaveStart > prevLeaveEnd && lastReturnedVal === (existingPerson.lastReturnedDate || "")) {
                 lastReturnedVal = prevLeaveEnd;
@@ -1455,6 +2415,12 @@ async function handlePersonFormSubmit(e) {
     dom.savePersonBtn.textContent = "Saving...";
 
     try {
+        // If returning from Temp Attached to On Board manually, record the completed Temp Draft in history
+        if (existingPerson && existingPerson.status === "Temp Attached" && status === "On Board") {
+            const histEntry = buildHistoryEntryFromPerson(existingPerson, "Temp Attached", todayStr);
+            if (histEntry) await saveHistoryEntryToFirestore(histEntry);
+        }
+
         if (docId) {
             await updateDoc(doc(db, COLLECTION_NAME, docId), data);
         } else {
@@ -1502,6 +2468,10 @@ async function markReturned(id, leaveEndDate) {
     }
 
     try {
+        if (person) {
+            const histEntry = buildHistoryEntryFromPerson(person, "On Leave", leaveEndDate || refDate);
+            if (histEntry) await saveHistoryEntryToFirestore(histEntry);
+        }
         await updateDoc(doc(db, COLLECTION_NAME, id), payload);
     } catch (err) {
         console.error("Mark Returned Error:", err);
@@ -1539,6 +2509,8 @@ async function markDaysReturned(id) {
     }
 
     try {
+        const histEntry = buildHistoryEntryFromPerson(person, "Days Leave", person.leaveStartDate || refDate);
+        if (histEntry) await saveHistoryEntryToFirestore(histEntry);
         await updateDoc(doc(db, COLLECTION_NAME, id), payload);
     } catch (err) {
         console.error("Mark Days Returned Error:", err);
@@ -1558,6 +2530,10 @@ async function confirmSickReturned(id) {
     }
 
     try {
+        if (person) {
+            const histEntry = buildHistoryEntryFromPerson(person, "Sick Leave", getLeaveEndDate(person) || refDate);
+            if (histEntry) await saveHistoryEntryToFirestore(histEntry);
+        }
         await updateDoc(doc(db, COLLECTION_NAME, id), {
             status: restoredStatus,
             travelHomeDate: "",
@@ -1591,6 +2567,8 @@ async function confirmWeekendReturned(id) {
     }
 
     try {
+        const histEntry = buildHistoryEntryFromPerson(person, "Weekend Leave", getLeaveEndDate(person) || refDate);
+        if (histEntry) await saveHistoryEntryToFirestore(histEntry);
         await updateDoc(doc(db, COLLECTION_NAME, id), {
             status: restoredStatus,
             weekendDeductionDays: newTotalDeduct,
@@ -1618,7 +2596,7 @@ async function deletePerson(id) {
 }
 
 // =========================================
-// JSON & CSV Import / Export (Batch Upload)
+// JSON & CSV Import / Export
 // =========================================
 function parseCSVLine(line) {
     const out = [];
@@ -1845,6 +2823,8 @@ onAuthStateChanged(auth, (user) => {
     } else {
         stopFirestoreRealtimeSync();
         personnelData = [];
+        firebaseHistoryData = [];
+        driveArchiveCache = {};
         enrichedCache = [];
         currentDayCategoryFilter = "ALL";
         isExtendSickMode = false;
@@ -1859,6 +2839,8 @@ onAuthStateChanged(auth, (user) => {
         dom.travelAlertSection.classList.add("hidden");
         closeModal();
         closeAddLeaveModal();
+        closeQuickEditModal();
+        dom.settingsModal.classList.add("hidden");
 
         dom.appContainer.classList.add("hidden");
         dom.loginScreen.classList.remove("hidden");
@@ -1869,6 +2851,7 @@ onAuthStateChanged(auth, (user) => {
 // Event Listeners Initialization
 // =========================================
 dom.referenceDate.value = getLocalTodayStr();
+dom.mvMonthPicker.value = getLocalCurrentMonthStr();
 
 dom.loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1893,15 +2876,136 @@ dom.referenceDate.addEventListener("change", () => {
     recomputeAndRender();
 });
 
+dom.toggleMonthlyViewBtn.addEventListener("click", toggleMonthlyView);
 dom.addLeaveBtn.addEventListener("click", openAddLeaveModal);
 dom.addPersonnelBtn.addEventListener("click", openModal);
+
 if (dom.syncDriveBtn) {
-    dom.syncDriveBtn.addEventListener("click", () => {
+    dom.syncDriveBtn.addEventListener("click", async () => {
         recomputeAndRender();
-        reconcileAutoTransitionsToFirestore();
+        await reconcileAutoTransitionsToFirestore();
+        await archiveOldHistoryToDrive(false);
+        if (isMonthlyViewActive) {
+            driveArchiveCache = {};
+            await renderMonthlyTimeline();
+        }
         setSyncIndicator("synced");
     });
 }
+
+// Settings Modal Listeners
+if (dom.settingsBtn) {
+    dom.settingsBtn.addEventListener("click", () => {
+        dom.driveScriptUrlInput.value = driveScriptUrl;
+        dom.settingsStatusMsg.textContent = "";
+        dom.settingsModal.classList.remove("hidden");
+    });
+}
+dom.closeSettingsModalBtn.addEventListener("click", () => dom.settingsModal.classList.add("hidden"));
+dom.cancelSettingsBtn.addEventListener("click", () => dom.settingsModal.classList.add("hidden"));
+dom.settingsModal.addEventListener("click", (e) => {
+    if (e.target === dom.settingsModal) dom.settingsModal.classList.add("hidden");
+});
+
+dom.testDriveUrlBtn.addEventListener("click", async () => {
+    const testUrl = dom.driveScriptUrlInput.value.trim();
+    if (!testUrl) return;
+    dom.settingsStatusMsg.textContent = "Testing connection to Google Drive Apps Script...";
+    dom.settingsStatusMsg.className = "fs-xs t-amber";
+    try {
+        const resp = await fetch(`${testUrl}?action=ping`);
+        const data = await resp.json();
+        if (data && data.ok) {
+            dom.settingsStatusMsg.textContent = `Connected: ${data.message}`;
+            dom.settingsStatusMsg.className = "fs-xs t-emerald";
+        } else {
+            throw new Error(data.error || "Unexpected response");
+        }
+    } catch (err) {
+        dom.settingsStatusMsg.textContent = `Connection failed: ${err.message}`;
+        dom.settingsStatusMsg.className = "fs-xs t-rose";
+    }
+});
+
+dom.runArchiveNowBtn.addEventListener("click", async () => {
+    dom.settingsStatusMsg.textContent = "Archiving records older than 2 months to Google Drive...";
+    dom.settingsStatusMsg.className = "fs-xs t-amber";
+    try {
+        const res = await archiveOldHistoryToDrive(true);
+        dom.settingsStatusMsg.textContent = `Archive complete! Moved ${res.moved} old record(s) to Google Drive.`;
+        dom.settingsStatusMsg.className = "fs-xs t-emerald";
+    } catch (err) {
+        dom.settingsStatusMsg.textContent = `Archive failed: ${err.message}`;
+        dom.settingsStatusMsg.className = "fs-xs t-rose";
+    }
+});
+
+dom.settingsForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const newUrl = dom.driveScriptUrlInput.value.trim();
+    if (!newUrl) return;
+    dom.saveSettingsBtn.disabled = true;
+    try {
+        await setDoc(doc(db, SETTINGS_COLLECTION, SETTINGS_DOC_ID), {
+            scriptUrl: newUrl,
+            updatedAt: new Date().toISOString()
+        });
+        driveScriptUrl = newUrl;
+        driveArchiveCache = {};
+        dom.settingsStatusMsg.textContent = "Google Apps Script URL saved!";
+        dom.settingsStatusMsg.className = "fs-xs t-emerald";
+    } catch (err) {
+        dom.settingsStatusMsg.textContent = `Save failed: ${err.message}`;
+        dom.settingsStatusMsg.className = "fs-xs t-rose";
+    } finally {
+        dom.saveSettingsBtn.disabled = false;
+    }
+});
+
+// Monthly View Controls
+dom.mvPrevMonthBtn.addEventListener("click", () => shiftMonthlyPicker(-1));
+dom.mvNextMonthBtn.addEventListener("click", () => shiftMonthlyPicker(1));
+dom.mvTodayMonthBtn.addEventListener("click", () => {
+    dom.mvMonthPicker.value = getLocalCurrentMonthStr();
+    renderMonthlyTimeline();
+});
+dom.mvMonthPicker.addEventListener("change", renderMonthlyTimeline);
+dom.mvTypeFilter.addEventListener("change", renderMonthlyTimeline);
+dom.mvSearchInput.addEventListener("input", renderMonthlyTimeline);
+
+// Monthly Grid Cell Click Delegation
+dom.mvTimelineBody.addEventListener("click", (e) => {
+    const cell = e.target.closest("td[data-mv-action]");
+    if (!cell) return;
+    const { mvAction, personId, recordId, source, type, date } = cell.dataset;
+    if (mvAction === "add") {
+        openQuickEditForAdd(personId, date);
+    } else if (mvAction === "edit") {
+        openQuickEditForExisting(personId, recordId, source, type);
+    }
+});
+
+// Quick-Edit Modal Listeners
+dom.closeQeModalBtn.addEventListener("click", closeQuickEditModal);
+dom.cancelQeBtn.addEventListener("click", closeQuickEditModal);
+dom.quickEditModal.addEventListener("click", (e) => {
+    if (e.target === dom.quickEditModal) closeQuickEditModal();
+});
+dom.qeEntryType.addEventListener("change", updateQuickEditPreview);
+dom.qeStartDate.addEventListener("change", updateQuickEditPreview);
+dom.qeDaysInput.addEventListener("input", updateQuickEditPreview);
+dom.qeExtendBtns.forEach(btn => {
+    btn.addEventListener("click", () => {
+        const addDays = parseInt(btn.dataset.extend, 10) || 1;
+        const curDays = parseInt(dom.qeDaysInput.value, 10) || 1;
+        dom.qeDaysInput.value = curDays + addDays;
+        updateQuickEditPreview();
+    });
+});
+dom.qeForm.addEventListener("submit", handleQuickEditSubmit);
+dom.qeDeleteBtn.addEventListener("click", handleQuickEditDelete);
+dom.qeEndDraftBtn.addEventListener("click", handleQuickEditEndDraftNow);
+
 if (dom.importCsvBtn && dom.csvFileInput) {
     dom.importCsvBtn.addEventListener("click", () => dom.csvFileInput.click());
     dom.csvFileInput.addEventListener("change", handleCSVImport);
@@ -2003,6 +3107,8 @@ dom.personForm.addEventListener("submit", handlePersonFormSubmit);
 // Escape Key closes active modal
 document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
+    if (!dom.quickEditModal.classList.contains("hidden")) closeQuickEditModal();
+    if (!dom.settingsModal.classList.contains("hidden")) dom.settingsModal.classList.add("hidden");
     if (!dom.leaveModal.classList.contains("hidden")) closeAddLeaveModal();
     if (!dom.personModal.classList.contains("hidden")) closeModal();
 });
