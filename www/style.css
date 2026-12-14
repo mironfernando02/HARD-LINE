@@ -1330,3 +1330,61 @@ input[readonly] {
     align-items: center;
     gap: 0.45rem;
 }
+/* =========================================
+   Tablet & Desktop Header Single-Row Fix
+   ========================================= */
+@media (min-width: 768px) {
+    .header-inner {
+        flex-wrap: nowrap;
+        gap: 0.75rem;
+    }
+
+    .brand {
+        flex-shrink: 0;
+    }
+
+    .brand-title {
+        font-size: 1.15rem;
+    }
+
+    .brand-sub {
+        display: none; /* Tablet වල ඉඩ ඉතුරු කරගැනීමට */
+    }
+
+    .toolbar {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 0.35rem;
+    }
+
+    .toolbar .btn {
+        font-size: 0.75rem;
+        padding: 0.4rem 0.6rem;
+    }
+
+    .ref-date-box {
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+    }
+
+    .ref-date-box label {
+        margin-bottom: 0;
+        font-size: 0.65rem;
+    }
+
+    .ref-date-input {
+        font-size: 0.75rem;
+        padding: 0.25rem 0.4rem;
+    }
+}
+
+@media (min-width: 1180px) {
+    .brand-sub {
+        display: block;
+    }
+    .toolbar {
+        flex-wrap: nowrap;
+        gap: 0.45rem;
+    }
+}
