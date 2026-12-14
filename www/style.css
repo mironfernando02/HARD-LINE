@@ -1401,3 +1401,101 @@ input[readonly] {
         padding: 0.48rem 0.75rem;
     }
 }
+/* =========================================
+   A4 Landscape Full-Month (30/31 Days) Print Fix
+   ========================================= */
+@media print {
+    @page {
+        size: A4 landscape;
+        margin: 8mm;
+    }
+
+    body {
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
+    .main-content {
+        max-width: 100% !important;
+        width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+    }
+
+    #monthlyView .navy-card {
+        padding: 0.35rem !important;
+        border: none !important;
+    }
+
+    #monthlyView .mv-header {
+        margin-bottom: 0.35rem !important;
+    }
+
+    #monthlyView .mv-legend-bar {
+        padding: 0.25rem 0.5rem !important;
+        margin-bottom: 0.4rem !important;
+    }
+
+    .mv-grid-wrap {
+        max-height: none !important;
+        overflow: visible !important;
+        width: 100% !important;
+        border: 1px solid #94a3b8 !important;
+    }
+
+    .mv-table {
+        width: 100% !important;
+        min-width: 100% !important;
+        table-layout: fixed !important;
+    }
+
+    .mv-sticky-col,
+    .mv-table thead th.mv-sticky-col {
+        position: static !important;
+        width: 16% !important;
+        min-width: 0 !important;
+        max-width: none !important;
+        padding: 0.2rem 0.3rem !important;
+    }
+
+    .mv-person-name {
+        font-size: 6.5pt !important;
+        white-space: normal !important;
+        line-height: 1.15 !important;
+    }
+
+    .mv-person-meta {
+        font-size: 5.5pt !important;
+    }
+
+    .mv-table thead th,
+    .mv-cell {
+        min-width: 0 !important;
+        width: auto !important;
+        padding: 0.15rem 1px !important;
+        height: 1.45rem !important;
+    }
+
+    .mv-day-num {
+        font-size: 6.5pt !important;
+    }
+
+    .mv-day-name {
+        font-size: 4.8pt !important;
+    }
+
+    .mv-bar {
+        height: 1.05rem !important;
+        font-size: 5.2pt !important;
+        border-radius: 2px !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+    }
+
+    .mv-bar--leave { background-color: #fecdd3 !important; border: 1px solid #e11d48 !important; }
+    .mv-bar--travel { background-color: #fef08a !important; border: 1px solid #d97706 !important; }
+    .mv-bar--draft { background-color: #e9d5ff !important; border: 1px solid #7e22ce !important; }
+    .mv-bar--days { background-color: #c7d2fe !important; border: 1px solid #4338ca !important; }
+    .mv-bar--weekend { background-color: #fed7aa !important; border: 1px solid #ea580c !important; }
+    .mv-bar--sick { background-color: #a5f3fc !important; border: 1px solid #0891b2 !important; }
+}
