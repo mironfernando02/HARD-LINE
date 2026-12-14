@@ -3011,7 +3011,15 @@ if (dom.importCsvBtn && dom.csvFileInput) {
     dom.csvFileInput.addEventListener("change", handleCSVImport);
 }
 dom.exportCsvBtn.addEventListener("click", exportToCSV);
-dom.printPdfBtn.addEventListener("click", () => window.print());
+dom.printPdfBtn.addEventListener("click", () => {
+    if (isMonthlyViewActive) {
+        const mVal = dom.mvMonthPicker.value || getLocalCurrentMonthStr();
+        dom.printRefDate.textContent = `${mVal} (Monthly Roster)`;
+    } else {
+        dom.printRefDate.textContent = getActiveRefDate();
+    }
+    window.print();
+});
 dom.logoutBtn.addEventListener("click", async () => {
     try {
         await signOut(auth);
