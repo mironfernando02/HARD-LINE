@@ -552,8 +552,14 @@ async function reconcileAutoTransitionsToFirestore() {
 
     if (updatesToPush.length === 0) return;
 
+    
     isReconcilingAutoUpdates = true;
     try {
+        // මුලින්ම History records ටික Firestore එකට save කරන්න (Monthly View එකෙන් අතුරුදහන් නොවෙන්න)
+        for (const h of historyToSave) {
+            await saveHistoryEntryToFirestore(h);
+        }
+
         const CHUNK_SIZE = 450;
         for (let i = 0; i < updatesToPush.length; i += CHUNK_SIZE) {
             const batch = writeBatch(db);
@@ -563,16 +569,12 @@ async function reconcileAutoTransitionsToFirestore() {
             }
             await batch.commit();
         }
-        for (const h of historyToSave) {
-            await saveHistoryEntryToFirestore(h);
-        }
     } catch (err) {
         console.warn("Auto-reconcile to Firestore failed:", err);
     } finally {
         isReconcilingAutoUpdates = false;
     }
 }
-
 // =========================================
 // Helper Functions
 // =========================================
@@ -2414,11 +2416,22 @@ async function handlePersonFormSubmit(e) {
     dom.savePersonBtn.disabled = true;
     dom.savePersonBtn.textContent = "Saving...";
 
-    try {
-        // If returning from Temp Attached to On Board manually, record the completed Temp Draft in history
+   try {
+        // 1. Temp Attached ඉඳන් On Board වෙනවා නම් History එකට දාන්න
         if (existingPerson && existingPerson.status === "Temp Attached" && status === "On Board") {
             const histEntry = buildHistoryEntryFromPerson(existingPerson, "Temp Attached", todayStr);
             if (histEntry) await saveHistoryEntryToFirestore(histEntry);
+        }
+
+        // 2. Leave එකක ඉඳන් On Board (හෝ Temp Attached) වලට Manual මාරු කරනවා නම්, ඒ Leave එකත් History එකට දාන්න
+        if (existingPerson && isLeaveStatus(existingPerson.status) && !isAnyLeave) {
+            const actualEnd = existingPerson.leaveStartDate && existingPerson.leaveStartDate <= todayStr
+                ? (getLeaveEndDate(existingPerson) && getLeaveEndDate(existingPerson) < todayStr ? getLeaveEndDate(existingPerson) : todayStr)
+                : "";
+            if (actualEnd) {
+                const histEntry = buildHistoryEntryFromPerson(existingPerson, existingPerson.status, actualEnd);
+                if (histEntry) await saveHistoryEntryToFirestore(histEntry);
+            }
         }
 
         if (docId) {
@@ -2436,7 +2449,6 @@ async function handlePersonFormSubmit(e) {
         dom.savePersonBtn.textContent = "Save Record";
     }
 }
-
 // =========================================
 // Return Confirmation & Delete Actions
 // =========================================
